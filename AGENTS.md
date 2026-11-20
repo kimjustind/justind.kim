@@ -1,56 +1,68 @@
 # justind.kim
 
-Personal portfolio site for Justin D. Kim. Styled like a refined indie game
-(think Hollow Knight or Celeste menus): a moonlit title screen built from layered
-paper silhouettes, a menu, chapters, and a Hollow Knight style text box. Static
-site on GitHub Pages, custom domain via `CNAME`.
+Justin Kim's single-screen personal site: a playful floating origami island,
+the name Justin Kim, and three ordinary text links. Static GitHub Pages site
+with a custom domain supplied by `CNAME`.
 
 ## Stack
 
-- Three hand-written files, no build step, no framework, no package.json:
-  - `index.html`: all content lives here, including the inline SVG paper layers
-  - `index.css`: one stylesheet in one pass. Tokens, shared pieces, then each
-    component once in page order, keyframes, and a single reduced-motion block at the end
-  - `game.js`: one IIFE. Mote canvas, GSAP scroll reveals and paper parallax,
-    title menu, sticky header, journey rail, dialogue engine
-- CDN dependencies: GSAP + ScrollTrigger (cdnjs) and Google Fonts
-  (Cinzel for names/labels/nav, Cormorant Garamond for titles and dialogue, Manrope for body)
-- Icons: Phosphor SVGs inlined as a `<symbol>` sprite at the top of `<body>`,
-  referenced with `<svg class="icon"><use href="#i-..."/></svg>`. No icon fonts.
-  The same sprite holds the ornaments `#o-fleur` (filigree rule) and `#o-diamond`.
+- Three hand-written runtime files, no build step, framework, package manager,
+  or generated assets: `index.html`, `index.css`, and `game.js`.
+- `index.html` owns the heading, accessible text links, ink-blob data favicon,
+  and scene mount. Preserve the exact existing destination URLs and favicon.
+- `index.css` owns the responsive layout, typography, day/night tokens, text
+  links, focus ring, and scene text. Use one stylesheet and one reduced-motion
+  block at its end. No autonomous CSS animation.
+- `game.js` is an ES module. It loads a pinned three.js version from a CDN and
+  builds all geometry and interactions directly in code. No model files,
+  images, icon libraries, analytics, or additional network dependencies.
+- The 3D models and paper surface design in `game.js` were authored by
+  GPT-6.2-Astra. Route model, geometry, and surface changes through that work.
+- Fredoka loads from one Google Fonts stylesheet link. No CSS `@import`.
 
-## Conventions
+## Scene contract
 
-- Keep it three files. No bundlers, transpilers, or npm.
-- All animation respects `prefers-reduced-motion` (the `REDUCED` const in game.js).
-- Everything GSAP-dependent is gated on `HAS_GSAP` so the site works if the CDN fails.
-  The intro fade is pure CSS (`animation-fill-mode: backwards` so it never fights GSAP).
-- No CSS `scroll-behavior: smooth`: it animates ScrollTrigger's measuring jump and breaks
-  every trigger after a refresh. In-page links glide via the click handler in game.js.
-- Scrubbed tweens use `gsap.fromTo()` with explicit starts, never `.to()`, so a refresh
-  while scrolled down can't capture a mid-scroll value as the resting state.
-- `.paper` is the shared panel (journey, toolkit, pastime tiles, link cards): grain and
-  shadow on `::after`, a second sheet on `::before` that fans out on hover (only on panels
-  you can act on: links and journey cards). Takes `--accent`.
-- Paper parallax: put `data-depth` on a layer inside a `[data-parallax]` container.
-  `data-parallax="away"` (hero) sinks layers as you scroll off, `"settle"` (footer)
-  raises them into place, no value drifts them through the viewport.
-- Paper silhouettes are hand-placed inline SVG paths (`viewBox` 1440 wide,
-  `preserveAspectRatio="xMidYMax slice"`). The frontmost layer matches the color
-  of the section it hands off to so the seam disappears.
-- Palette is black, white, and blue. `--text` is body text, `--bright` is pure white,
-  `--muted`/`--dim` for secondary text, hairlines are `--line` / `--line-strong`. Paper
-  layers step `--layer-1..5` from near-black to blue-grey (farther = lighter). The only
-  accents are `--blue` and `--ice`; components take an `--accent` override rather than
-  introducing new colors. Keep gradients low-contrast and cool, no warm hues.
-- Journey cards: the `.tl-org` text is the dialogue speaker and `data-line` is
-  what they say.
-- The age in the About sentence (`#char-age`) is computed from birthday 11/28/1996 at
-  runtime; the HTML fallback is "twenty-something". Don't hardcode an age.
-- Fonts load from the single Google Fonts `<link>` in index.html. No CSS `@import`s.
-- Site copy avoids em dashes. Use a period, comma, or colon instead.
+- `#island-scene` is the full available scene container for the renderer canvas.
+  Measure this element and resize the renderer and camera when it changes.
+- `#object-label` provides object names and polite live announcements.
+- `#island-hint` provides a short gesture hint, visible only with `.scene-ready`.
+- JavaScript sets `day` or `night` on the body from the visitor's local clock,
+  once per load. Day runs from 07:00 through 18:59. At night it also sets the
+  `theme-color` meta to the night sky.
+- Add `.scene-ready` to the body only after a successful render. If the CDN or
+  WebGL is unavailable, leave the name and links visible on the plain sky
+  background without loading text or visible error messages. The fallback
+  also removes the scene's group role, label, and hint description.
 
-## Deploy
+## Appearance and interaction
 
-Push to `main` and GitHub Pages publishes. Nothing else to run. To preview
-locally, open index.html or serve the directory with any static server.
+- Day uses a pastel sky, grassy greens, sandy paper, and soft cloud whites.
+  Night uses navy, blue-grey paper, and ice-blue highlights. Keep text and
+  focus indicators strongly contrasted against both sky colors.
+- All scene objects look like folded matte paper: flat facets, sharp folds,
+  thin edges, visible creases, and subtle grain. Build these details in code.
+- The island spins with mouse or touch dragging. A mailbox opens tbh.vc,
+  a computer opens GitHub, and a briefcase opens LinkedIn. Hover or tap reveals
+  the destination name. The dark ink blob has two white eyes and reacts to
+  pokes with a hop, spin, or sneezed star.
+- Keep ordinary text links usable independently of the canvas. Each opens
+  in a new tab with `rel="noopener noreferrer"`. Preserve a strong visible
+  keyboard focus ring and comfortable touch targets.
+- Respect `prefers-reduced-motion`: no idle motion, and reactions become quick
+  pose changes. Direct dragging remains available. Pause rendering while the
+  tab is hidden.
+- Keep the heading at the top, a generous scene in the center, and plain links
+  near the bottom. Check 390 by 844 and 1440 by 900 without horizontal overflow.
+- Keep copy minimal and avoid em dashes. Do not add biographical content,
+  additional destinations, sound, or extra pages.
+
+## Change and publication policy
+
+Keep changes within the authorized files. Do not add repository files or alter
+`README`, `CNAME`, `.gitattributes`, or `.gitignore` without explicit permission.
+Coordinate scene work through the agreed DOM contract.
+
+A push to `main` publishes the site. Publication requires explicit approval
+and Auditor Andy's review before any push. Do not commit, push, create a pull
+request, publish, change Git configuration, or delegate work unless the user
+explicitly authorizes it. Local checks do not require a build step.
