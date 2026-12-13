@@ -79,3 +79,6 @@ A push to `main` publishes the site. Publication requires explicit approval
 and Auditor Andy's review before any push. Do not commit, push, create a pull
 request, publish, change Git configuration, or delegate work unless the user
 explicitly authorizes it. Local checks do not require a build step.
+
+- When `index.css` or `game.js` changes, bump its `?v=` value in `index.html`
+  to the new short commit hash or date. Cloudflare caches both files for 4 hours.
