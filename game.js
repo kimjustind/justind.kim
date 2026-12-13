@@ -4,7 +4,32 @@
   const clock = document.querySelector('#local-clock');
   const toggle = document.querySelector('#theme-toggle');
   const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-  let clockTimer;
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  const media = matchMedia('(prefers-reduced-motion: reduce)');
+  const ease = t => t*t*(3-2*t);
+  // Cache the sRGB steps from #dceef2 to #101b30 for the browser chrome and fallback.
+  const skyColors = Array.from({length:257}, (_, i) => {
+    const channel = (day, night) => Math.round(day + (night-day)*i/256).toString(16);
+    return '#' + channel(0xdc,0x10) + channel(0xee,0x1b) + channel(0xf2,0x30);
+  });
+  let clockTimer, dark, manualTarget;
+  let blendFrom, blendElapsed, blendPrevious;
+  let drawScene, frame = 0;
+
+  function setDark(value) {
+    if (value === dark) return;
+    dark = value;
+    const night = dark >= .5;
+    document.body.classList.toggle('night', night);
+    document.body.classList.toggle('day', !night);
+    document.body.style.setProperty('--dark', dark);
+    const sky = skyColors[Math.round(256*dark)];
+    document.body.style.setProperty('--sky', sky);
+    if (themeColor) themeColor.content = sky;
+  }
+  function nameToggle(target) {
+    if (toggle) toggle.textContent = target >= .5 ? 'Switch to day' : 'Switch to night';
+  }
   function tick() {
     clearTimeout(clockTimer);
     const now = new Date();
@@ -12,27 +37,62 @@
       clock.textContent = timeFormat.format(now);
       clock.dateTime = now.toISOString();
     }
+    if (manualTarget === undefined) {
+      // Dawn and dusk mirror each other around 13:00. Full day lasts from 08:00 to 18:00.
+      const hours = now.getHours() + now.getMinutes()/60;
+      const value = ease(Math.max(0, Math.min(1, (Math.abs(hours-13)-5)/2)));
+      if (dark !== value) {
+        setDark(value);
+        nameToggle(value);
+        if (drawScene) invalidate();
+      }
+    }
     clockTimer = setTimeout(tick, 60000 - (Date.now() % 60000));
   }
-  tick();
-  const hour = new Date().getHours();
-  let night = hour < 7 || hour >= 19;
-  let renderTheme;
-  function applyTheme() {
-    document.body.classList.toggle('night', night);
-    document.body.classList.toggle('day', !night);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', night ? '#101b30' : '#dceef2');
-    if (toggle) toggle.textContent = night ? 'Switch to day' : 'Switch to night';
-    renderTheme?.();
+
+  // Keep the sky and the island on the same frame, even while three.js is loading.
+  function invalidate() {
+    if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
   }
-  toggle?.addEventListener('click', () => { night = !night; applyTheme(); });
+  function draw(now) {
+    frame = 0;
+    if (document.hidden) return;
+    if (blendPrevious !== undefined) {
+      // A slow frame or a hidden tab shouldn't skip the whole twilight.
+      blendElapsed += Math.min(200, Math.max(0, now-blendPrevious));
+      blendPrevious = now;
+      if (media.matches || blendElapsed >= 1200) {
+        setDark(manualTarget);
+        blendPrevious = undefined;
+      } else {
+        setDark(blendFrom + (manualTarget-blendFrom)*ease(blendElapsed/1200));
+        invalidate();
+      }
+    }
+    drawScene?.(now);
+  }
+  toggle?.addEventListener('click', () => {
+    manualTarget = (manualTarget ?? dark) >= .5 ? 0 : 1;
+    nameToggle(manualTarget);
+    blendFrom = dark;
+    blendElapsed = 0;
+    blendPrevious = media.matches ? undefined : performance.now();
+    if (media.matches) setDark(manualTarget);
+    invalidate();
+  });
+  tick();
   document.addEventListener('visibilitychange', () => {
-    clearTimeout(clockTimer);
-    if (!document.hidden) tick();
+    if (document.hidden) {
+      clearTimeout(clockTimer);
+      cancelAnimationFrame(frame);
+      frame = 0;
+    } else {
+      tick();
+      invalidate();
+    }
   });
   window.addEventListener('pagehide', () => clearTimeout(clockTimer));
   window.addEventListener('pageshow', tick);
-  applyTheme();
   const controls = document.querySelector('.sky-controls');
   if (controls) controls.hidden = false;
   const stage = document.querySelector('#island-scene');
@@ -40,12 +100,11 @@
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden','true');
   const label = document.querySelector('#object-label');
-  const media = matchMedia('(prefers-reduced-motion: reduce)');
 
   let renderer;
   let disposeWorld = () => {};
   function fallback() {
-    renderTheme = undefined;
+    drawScene = undefined;
     disposeWorld();
     renderer?.dispose();
     document.body.classList.remove('scene-ready');
@@ -60,12 +119,11 @@
     if (!gl) throw new Error('WebGL2 unavailable');
     renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true });
     stage.prepend(canvas);
-    let yaw = 0;
     function buildWorld() {
       const scene = new T.Scene();
       const events = new AbortController();
       const listen = (target, name, handler) => target.addEventListener(name, handler, { signal: events.signal });
-      let selected, gesture, reaction, frame = 0, previous = 0, elapsed = 0;
+      let selected, gesture, reaction, previous = 0, elapsed = 0;
       let resetTimer, observer;
       const camera = new T.OrthographicCamera(-5, 5, 4, -4, 0.1, 60);
       camera.position.set(0, 8.17, 17);
@@ -78,10 +136,7 @@
         return node;
       };
       const land = group(scene);
-      land.rotation.y = yaw;
       disposeWorld = () => {
-        yaw = land.rotation.y;
-        cancelAnimationFrame(frame);
         clearTimeout(resetTimer);
         observer?.disconnect();
         events.abort();
@@ -102,7 +157,8 @@
       };
 
       const tau = Math.PI * 2;
-      const palette = (day, dark) => night ? dark : day;
+      const darkness = {value:dark};
+      const palette = (day, night = day) => [new T.Color(day), new T.Color(night)];
       const grass = palette('#a7c878', '#547487');
       const sand = palette('#efd39e', '#c1bec0');
       const stone = palette('#ab8291', '#626681');
@@ -111,24 +167,28 @@
       const coral = palette('#e26e58', '#67cee6');
       const leather = palette('#c48748', '#93a6e5');
       const brass = palette('#ffcd70', '#d0f2ff');
-      const ink = '#273043';
+      const ink = palette('#273043');
 
       // Fixed upper-left key with cool fill. Local grain stays on the
       // paper during rotation.
       const stock = new T.ShaderMaterial({
         side: T.DoubleSide,
+        uniforms: {dark:darkness},
         vertexShader: `
-          attribute vec3 tint;
+          uniform float dark;
+          attribute vec3 tint, nightTint;
           varying vec3 color, paper;
           void main() {
             vec3 n = normalize(mat3(modelMatrix) * normal);
             float key = 0.37 + 0.63 * dot(n, normalize(vec3(-.64,.89,.57)));
             vec3 light = mix(vec3(.34,.42,.61),vec3(1.09,1.04,.97),key);
-            color = tint * light;
+            light *= 1. + 4.*dark*(1.-dark)*vec3(.09,.005,-.075);
+            color = mix(tint,nightTint,dark) * light;
             paper = position;
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
           }`,
         fragmentShader: `
+          uniform float dark;
           varying vec3 color, paper;
           #ifdef FOOT_COUNT
             uniform vec4 feet[FOOT_COUNT];
@@ -145,8 +205,11 @@
               float spread = length(vec2(dot(offset,vec2(.69,-.52)),dot(offset,vec2(.9,1.2))));
               float shade = .31*(1.-smoothstep(.0,1.,spread)) + .41*(1.-smoothstep(.0,.67,length(d)));
               gl_FragColor.rgb *= 1.-shade*exp(1.58*min(0.,foot.w));
-              if (foot.w>0.) gl_FragColor.rgb += vec3(.10,.35,.55)*(1.-smoothstep(.1,1.04,length(d)));
+              if (foot.w>0.) gl_FragColor.rgb += dark*vec3(.10,.35,.55)*(1.-smoothstep(.1,1.04,length(d)));
             }
+            #endif
+            #ifdef STARS
+              gl_FragColor.a = dark;
             #endif
             #include <colorspace_fragment>
           }`
@@ -155,11 +218,13 @@
       // Each independently moving piece gets one mesh, even when assembled from
       // several sheets. Front relief and the contrasting cut edge survive a full turn.
       function sheet(parent, build) {
-        const positions = [], colors = [];
-        function tri(a, b, c, hue) {
+        const positions = [], colors = [], nightColors = [];
+        function tri(a, b, c, [day, night]) {
           positions.push(...a, ...b, ...c);
-          const color = new T.Color(hue);
-          for (let i = 0; i < 3; i++) colors.push(color.r, color.g, color.b);
+          for (let i = 0; i < 3; i++) {
+            colors.push(day.r, day.g, day.b);
+            nightColors.push(night.r, night.g, night.b);
+          }
         }
         // Outline counterclockwise in the XY plane. Peak can be offset to
         // tuck the diagonal valley folds toward a corner rather than the middle.
@@ -180,7 +245,7 @@
         }
         build(tri, panel, rect);
         const geom = new T.BufferGeometry();
-        for (const [key, values] of [['position',positions],['tint',colors]]) {
+        for (const [key, values] of [['position',positions],['tint',colors],['nightTint',nightColors]]) {
           geom.setAttribute(key,new T.Float32BufferAttribute(values,3));
         }
         geom.computeVertexNormals();
@@ -360,15 +425,7 @@
         panel([[-.14,.825],[-.095,.73],[.095,.73],[.14,.825],[.11,.917],[0,1.066],[-.11,.917]],
           -.63,-.613,[0,.85,-.612],ink);
         for (const x of [-.065,.024]) rect(x,.817,.041,.067,-.632,.012,ice);
-        rect(-.49,0,.98,.16,.29,.73,casing);
-        rect(-.56,.012,1.12,.113,.948,.59,cream);
-        for (let row=0;row<3;row++) {
-          for (let k=0;k<7;k++) {
-            if (row===2 && (k===3 || k===4)) continue;
-            rect(-.49+k*.142,.124,row===2 && k===2 ? .396 : .105,.106-row*.032,
-              .519+row*.177,.103,k===6 && row===1 ? coral : palette('#467c72','#427491'));
-          }
-        }
+        rect(-.49,0,.98,.16,.23,.67,casing);
       });
       object(2.19,.52,-.34,'LinkedIn','https://www.linkedin.com/in/kimjustind/',(tri,panel,rect) => {
         const flap = palette('#a65032','#456496');
@@ -403,63 +460,78 @@
       const blob = group(land,-.91,.003,1.23);
       destinations.set(blob,{name:'',url:null,node:blob});
 
-      // Shear from the sole, then curl the last third of the silhouette.
-      // The face is drawn in undeformed surface coordinates, so even a closed
-      // eyelid follows the cheek all the way around a turn.
-      const profile = new T.Path();
-      profile.moveTo(0,0);
-      profile.bezierCurveTo(.3,0,.46,.083,.46,.37);
-      profile.bezierCurveTo(.46,.69,.21,.79,.11,.975);
-      profile.bezierCurveTo(.063,1.062,.041,1.134,0,1.134);
-      const skin = new T.LatheGeometry(profile.getPoints(14),56);
-      skin.scale(1,1,.81);
+      // Mirror the ink contour and cut a constant margin along its normals.
+      // Short strips let the print, rim and backing curl together at the tip.
+      const friend = sheet(blob,tri => {
+        const profile = new T.Path();
+        profile.moveTo(0,0);
+        profile.bezierCurveTo(.3,0,.46,.083,.46,.37);
+        profile.bezierCurveTo(.46,.69,.21,.79,.11,.975);
+        profile.bezierCurveTo(.063,1.062,.041,1.134,0,1.134);
+        const margin = .04;
+        const rim = palette('#fff9e9','#e1f6ff');
+        const edge = palette('#bd9f83','#7795be');
+        const back = palette('#f3dfbb','#abc8e2');
+        const colors = [ink,rim,edge,back,edge,rim];
+        let prev;
+        profile.getPoints(16).forEach(({x,y},i,points) => {
+          const a = points[i-1], b = points[i+1];
+          const offset = a && b ? new T.Vector2(b.y-a.y,a.x-b.x).setLength(margin)
+            : new T.Vector2(0,a ? margin : -margin);
+          const u=x+offset.x, v=y+margin+offset.y;
+          const row = [[-x,y+margin,.015],[x,y+margin,.015],[u,v,.015],
+            [u,v,-.015],[-u,v,-.015],[-u,v,.015]];
+          if (prev) colors.forEach((hue,j) => {
+            const k = (j+1)%row.length;
+            tri(prev[j],prev[k],row[k],hue);
+            tri(prev[j],row[k],row[j],hue);
+          });
+          prev = row;
+        });
+      });
       const bend = new T.Vector2();
       const eyes = new T.Vector3();
-      const friend = new T.Mesh(skin,new T.ShaderMaterial({
-        uniforms:{bend:{value:bend},eyes:{value:eyes}},
+      friend.material = new T.ShaderMaterial({
+        uniforms:{dark:darkness,bend:{value:bend},eyes:{value:eyes}},
         vertexShader:`
           uniform vec2 bend;
-          varying vec3 cheek, surface;
+          uniform float dark;
+          attribute vec3 tint, nightTint;
+          varying vec3 cheek, color;
           void main() {
             cheek = position;
+            color = mix(tint,nightTint,dark);
             float y = position.y;
             float t = max(0., y-.58);
             vec3 p = position;
             p.x += y*bend.x + t*t*bend.y;
-            vec3 n = normal;
-            n.y -= n.x*(bend.x+2.*t*bend.y);
-            surface = normalMatrix*n;
             gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
           }`,
         fragmentShader:`
           uniform vec3 eyes;
-          varying vec3 cheek, surface;
+          varying vec3 cheek, color;
           void main() {
-            vec3 n = normalize(surface);
-            float key = max(0., dot(n,normalize(vec3(-.54,.76,.49))));
-            float rim = pow(1.-clamp(n.z,0.,1.),3.);
-            vec3 c = mix(vec3(.006,.009,.022),vec3(.042,.06,.104),key*key);
-            c += vec3(.036,.062,.099)*rim*smoothstep(.06,.67,cheek.y);
+            vec2 cell = floor(cheek.xy*104.);
+            float grain = fract(sin(dot(cell,vec2(17.1,61.7)))*4375.8);
+            vec3 c = color*(.95+.06*(cheek.y-cheek.x)+.09*(grain-.5));
             vec2 p = vec2(abs(cheek.x-eyes.y)-.157,cheek.y-.535-eyes.z);
             float shut = 1.-smoothstep(.14,.83,eyes.x);
             p.y += shut*(3.4*p.x*p.x-.016);
             vec2 radii = vec2(.089+.009*shut,.019+.105*eyes.x);
             float edge = length(p/radii)-1.;
             float aa = max(.001,.55*fwidth(edge));
-            float whites = (1.-smoothstep(-aa,aa,edge))*step(.1,cheek.z);
+            float whites = (1.-smoothstep(-aa,aa,edge))*step(0.,cheek.z);
             gl_FragColor = vec4(mix(c,vec3(.91,.96,1.),whites),1.);
             #include <colorspace_fragment>
           }`
-      }));
+      });
       // Match the vertex shader for ray tests, including the flexible tip.
       friend.getVertexPosition = function(i,p) {
-        p.fromBufferAttribute(skin.attributes.position,i);
+        p.fromBufferAttribute(this.geometry.attributes.position,i);
         p.x += p.y*bend.x + Math.max(0,p.y-.58)**2*bend.y;
         return p;
       };
-      skin.boundingSphere = new T.Sphere(new T.Vector3(0,.55,0),1);
-      blob.add(friend);
-
+      friend.geometry.boundingSphere = new T.Sphere(new T.Vector3(0,.6,0),1);
 
       function star(parent,x,y,z,r,hue,points=4) {
         const node = group(parent,x,y,z);
@@ -480,31 +552,33 @@
       sky.quaternion.copy(camera.quaternion);
       sky.position.set(0,0,-30).applyMatrix4(camera.matrixWorld);
       const glints = [], pinpoints = [];
-      let lights;
-      if (night) {
-        // Small fixed clusters leave gaps around the larger stars.
-        lights=sheet(sky,tri => {
-          for (const [x,y,r] of [
-            [.052,.096,1],[.115,.19,1.6],[.16,.08,1],[.26,.274,1.1],[.28,.155,1.4],
-            [.36,.07,1.3],[.425,.096,1.2],[.57,.11,1.6],[.62,.18,.85],[.68,.065,1.1],
-            [.928,.103,1.6],[.955,.27,1],[.87,.32,1.2],[.08,.38,1],[.175,.505,1.4],
-            [.913,.476,1.2],[.92,.67,1.5],[.81,.72,1],[.76,.81,1.2],[.865,.85,1],
-            [.04,.63,1.3],[.116,.755,1],[.29,.816,1.5],[.12,.86,.9],[.32,.89,.9]]) {
-            const hue=r>1.25 ? '#b0d2ed' : '#788eb6';
-            function point(dx,dy) {
-              pinpoints.push({x,y,dx,dy});
-              return [dx,dy,0];
-            }
-            tri(point(-r,0),point(0,-r),point(r,0),hue);
-            tri(point(-r,0),point(r,0),point(0,r),hue);
+      // Small fixed clusters leave gaps around the larger stars.
+      const lights=sheet(sky,tri => {
+        for (const [x,y,r] of [
+          [.052,.096,1],[.115,.19,1.6],[.16,.08,1],[.26,.274,1.1],[.28,.155,1.4],
+          [.36,.07,1.3],[.425,.096,1.2],[.57,.11,1.6],[.62,.18,.85],[.68,.065,1.1],
+          [.928,.103,1.6],[.955,.27,1],[.87,.32,1.2],[.08,.38,1],[.175,.505,1.4],
+          [.913,.476,1.2],[.92,.67,1.5],[.81,.72,1],[.76,.81,1.2],[.865,.85,1],
+          [.04,.63,1.3],[.116,.755,1],[.29,.816,1.5],[.12,.86,.9],[.32,.89,.9]]) {
+          const hue=palette(r>1.25 ? '#b0d2ed' : '#788eb6');
+          function point(dx,dy) {
+            pinpoints.push({x,y,dx,dy});
+            return [dx,dy,0];
           }
-        });
-        for (const [x,y,r] of [[.071,.165,9],[.205,.105,13],[.348,.176,7],[.53,.105,8],
-          [.626,.18,10],[.944,.431,8],[.054,.495,6],[.899,.686,11],[.245,.768,8],[.71,.84,8]]) {
-          const node=star(sky,0,0,1,r,'#e7f7ff');
-          glints.push({node,x,y});
+          tri(point(-r,0),point(0,-r),point(r,0),hue);
+          tri(point(-r,0),point(r,0),point(0,r),hue);
         }
+      });
+      for (const [x,y,r] of [[.071,.165,9],[.205,.105,13],[.348,.176,7],[.53,.105,8],
+        [.626,.18,10],[.944,.431,8],[.054,.495,6],[.899,.686,11],[.245,.768,8],[.71,.84,8]]) {
+        const node=star(sky,0,0,1,r,palette('#e7f7ff'));
+        glints.push({node,x,y});
       }
+      const starlight = stock.clone();
+      starlight.uniforms.dark = darkness;
+      starlight.defines = { STARS: true };
+      starlight.transparent = true;
+      sky.traverse(node => { if (node.isMesh) node.material = starlight; });
 
       function layoutSky(w,h) {
         sky.scale.setScalar(2*camera.top/h);
@@ -513,14 +587,12 @@
         const wide=margin>unit*.29;
         const compact=!wide && w>.75*h;
         // Scale only the centres with the viewport. Keep each diamond in CSS pixels.
-        if (lights) {
-          const positions=lights.geometry.attributes.position;
-          pinpoints.forEach(({x,y,dx,dy},i) => {
-            positions.setXY(i,(x-.5)*w+dx,(.5-y)*h+dy);
-          });
-          positions.needsUpdate=true;
-          lights.geometry.computeBoundingSphere();
-        }
+        const positions=lights.geometry.attributes.position;
+        pinpoints.forEach(({x,y,dx,dy},i) => {
+          positions.setXY(i,(x-.5)*w+dx,(.5-y)*h+dy);
+        });
+        positions.needsUpdate=true;
+        lights.geometry.computeBoundingSphere();
         for (const g of glints) {
           g.node.visible=wide || g.y<.21 || g.y>.65 || g.x>.91;
           if (compact && g.x>.2 && g.x<.8 && g.y>.15) g.node.visible=false;
@@ -529,18 +601,20 @@
         }
       }
       function skyPose(time) {
-        glints.forEach(({node,size},i) => {
+        for (let i=0; i<glints.length; i++) {
+          const {node,size} = glints[i];
           const pulse=.96+.14*Math.sin(time*(.83+i*.031)+i*4);
           node.scale.set(.77*size*pulse,size*pulse,1);
-        });
+        }
       }
 
       // Shade the actual turf triangles so shadows end at the cut edge.
       // Coordinates stay in island space as the visitor spins the scene.
       const feet = [...destinations.values()].map(({node,url}) =>
-        new T.Vector4(node.position.x,node.position.z,url ? .78 : .63,night && url ? 1 : 0));
+        new T.Vector4(node.position.x,node.position.z,url ? .78 : .63,url ? 1 : 0));
       for (const [x,z,size] of roots) feet.push(new T.Vector4(x,z,size*.68,0));
       const lawn = stock.clone();
+      lawn.uniforms.dark = darkness;
       lawn.uniforms.feet = {value:feet};
       lawn.defines = { FOOT_COUNT: feet.length };
       ground.material = [stock,lawn];
@@ -582,7 +656,6 @@
       const rest = blob.position.clone();
       const shadow = feet[destinations.size-1]; // The friend is the last destination.
       let queued, nextBlink = 2.6, paired = false;
-      const ease = t => t*t*(3-2*t);
       // Seconds, height, lean, tip follow-through, eyelid opening, gaze X/Y.
       const neutral = [0,1,0,0,1,0,0];
       const settle = seconds => [seconds,1,0,0,1,0,0];
@@ -592,7 +665,7 @@
           [.44,.97,.04,.1,1.16,.02,.02],[.63,1.12,-.03,-.05,.94,0,-.034],
           [.71,.7,.018,-.14,0,0,-.04],[.84,1.07,0,.08,1.08,0,.01],
           [.95,.98,0,-.025,1,0,0],settle(1.08)],
-        // Spin
+        // Paper flip
         [neutral,[.12,.97,-.04,.05,.82,-.04,0],[.26,.8,-.13,.14,.23,-.04,-.02],
           [.41,1.09,.045,-.16,.06,0,0],[.56,1.12,0,-.07,.05,0,0],
           [.7,.87,.12,-.14,1.15,.04,.015],[.84,1.04,-.04,.12,1.09,0,0],
@@ -633,7 +706,8 @@
         }
 
         blob.position.copy(rest);
-        blob.rotation.y=.035;
+        // Cancel island yaw while keeping the cutout upright under the pitched camera.
+        blob.rotation.y = -land.rotation.y;
         if (kind===0 && !media.matches) {
           const flight = T.MathUtils.clamp((t-.215)/.435,0,1);
           const arc = 4*flight*(1-flight);
@@ -644,7 +718,7 @@
         shadow.x = blob.position.x;
         shadow.z = .63*width+.22*lift;
         shadow.w = -lift;
-        if (kind===1) {
+        if (kind===1 && !media.matches) {
           if (t<.26) blob.rotation.y -= .69*ease(t/.26);
           else if (t<.71) blob.rotation.y += -.69+(tau+.98)*ease((t-.26)/.45);
           else blob.rotation.y += .29*Math.cos((t-.71)*20)*(1-ease((t-.71)/.41))**3;
@@ -652,15 +726,17 @@
         spark.visible = kind===2 && t>.445 && t<1.03;
         if (spark.visible) {
           const f = (t-.445)/.585;
-          spark.position.set(rest.x+.37+1.02*f,.51+.72*f-1.01*f*f,rest.z+.58+.34*f);
+          spark.rotation.y = blob.rotation.y;
+          spark.position.set(.37+1.02*f,.51+.72*f-1.01*f*f,.58+.34*f)
+            .applyQuaternion(blob.quaternion).add(rest);
           spark.rotation.z = .31-2.75*f;
           spark.scale.setScalar(ease(Math.min(1,f/.17,(1-f)/.32)));
         }
       }
 
-      function draw(now) {
-        frame = 0;
-        if (document.hidden || gl.isContextLost()) return;
+      drawScene = now => {
+        if (gl.isContextLost()) return;
+        darkness.value = dark;
         const dt = previous ? Math.min(.05,(now-previous)/1000) : 0;
         previous = now;
         elapsed += dt;
@@ -672,16 +748,14 @@
             queued = undefined;
           }
         }
-        if (night) skyPose(media.matches ? 0 : elapsed);
+        sky.visible = dark > 0;
+        if (sky.visible) skyPose(media.matches ? 0 : elapsed);
         pose();
         positionLabel();
         renderer.render(scene,camera);
         document.body.classList.add('scene-ready');
         if (!media.matches) invalidate();
-      }
-      function invalidate() {
-        if (!frame && !document.hidden && !gl.isContextLost()) frame = requestAnimationFrame(draw);
-      }
+      };
       function poke() {
         clearTimeout(resetTimer);
         const kind = Math.floor(Math.random()*3);
@@ -749,7 +823,7 @@
         camera.right=halfHeight*w/h;
         camera.left=-camera.right;
         camera.updateProjectionMatrix();
-        if (night) layoutSky(w,h);
+        layoutSky(w,h);
         invalidate();
       }
       observer = new ResizeObserver(resize);
@@ -762,24 +836,14 @@
       listen(document,'visibilitychange',() => {
         previous=0;
         if (document.hidden) {
-          cancelAnimationFrame(frame);
-          frame=0;
           gesture=null;
           select(null);
-        } else invalidate();
+        }
       });
       listen(canvas,'webglcontextlost',() => { select(null); document.body.classList.remove('scene-ready'); });
       listen(canvas,'webglcontextrestored',resize);
       resize();
     }
-    renderTheme = () => {
-      try {
-        disposeWorld();
-        buildWorld();
-      } catch {
-        fallback();
-      }
-    };
     buildWorld();
   } catch {
     fallback();

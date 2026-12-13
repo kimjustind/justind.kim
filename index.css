@@ -1,10 +1,6 @@
 :root {
   color-scheme: light;
   --sky: #dceef2;
-  --ink: #263f4b;
-  --soft-ink: #49636e;
-  --focus: #155d87;
-  --label: #f5faf8;
   font-family: "Fredoka", ui-rounded, system-ui, sans-serif;
   font-synthesis: none;
 }
@@ -14,32 +10,59 @@
 html { min-width: 280px; }
 
 body {
+  --dark: 0;
+  --twilight: calc(4 * var(--dark) * (1 - var(--dark)));
+  /* Deepen the ink before it turns light, and shade the sky behind light text. */
+  --light-ink: clamp(0%, (var(--dark) - 0.38) * 1000%, 100%);
+  --day-ink: color-mix(in srgb, #263f4b, #08192e calc(100% * var(--twilight)));
+  --ink: color-mix(in srgb, var(--day-ink), #e4f2ff var(--light-ink));
+  --muted: color-mix(in srgb, #49636e, #b0c6db var(--light-ink));
+  --soft-ink: color-mix(in srgb, var(--muted), var(--ink) calc(100% * var(--twilight)));
+  --focus: color-mix(in srgb, #155d87, #a5deff var(--light-ink));
+  --label: color-mix(in srgb, #f5faf8, #20324b var(--light-ink));
+  --halo: rgb(3 14 32 / calc(1 - abs(var(--dark) - 0.43) * 15));
+  position: relative;
+  isolation: isolate;
   margin: 0;
   background: var(--sky);
   color: var(--ink);
+  text-shadow: 0 0 1px var(--halo), 0 1px 2px var(--halo);
 }
 
-body.day { color-scheme: light; }
+body.night { color-scheme: dark; }
 
-body.night {
-  color-scheme: dark;
-  --sky: #101b30;
-  --ink: #e4f2ff;
-  --soft-ink: #b0c6db;
-  --focus: #a5deff;
-  --label: #20324b;
-}
-
-body.day.scene-ready {
+body.scene-ready {
+  background-color: #dceef2;
   background-image:
     radial-gradient(ellipse at 20% 33%, #fff4d684, transparent 30%),
     linear-gradient(#aed9f5, #d8eff6 43%, #fff1d9 74%, #f6eee4);
 }
 
-body.night.scene-ready {
+body.scene-ready::before,
+.island-page::before,
+body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body.scene-ready::before {
+  opacity: var(--dark);
   background-image:
     radial-gradient(ellipse at 80% 32%, #628bc64f, transparent 32%),
     linear-gradient(#0c172f, #1c3054 42%, #2b365e 72%, #192742);
+}
+
+.island-page::before {
+  opacity: var(--twilight);
+  background: radial-gradient(ellipse 90% 43% at 40% 67%, #ffcca48c, #ffbca638 53%, transparent);
+}
+
+body::after {
+  opacity: calc(var(--twilight) * clamp(0, (var(--dark) - 0.25) * 1.5, 0.48));
+  background: linear-gradient(#0c172f 13%, transparent 40% 68%, #0c172f 91%);
 }
 
 .island-page {
@@ -98,6 +121,7 @@ h1 {
   border-radius: 2rem;
   background: transparent;
   color: var(--ink);
+  text-shadow: inherit;
   font: inherit;
   cursor: pointer;
 }
@@ -188,6 +212,7 @@ h1 {
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 5px;
+  box-shadow: 0 0 0 6px var(--halo);
 }
 
 @media (min-width: 800px) {

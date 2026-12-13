@@ -26,11 +26,13 @@ with a custom domain supplied by `CNAME`.
   Measure this element and resize the renderer and camera when it changes.
 - `#object-label` provides object names and polite live announcements.
 - `#island-hint` provides a short gesture hint, visible only with `.scene-ready`.
-- JavaScript initially sets `day` or `night` on the body from the visitor's
-  local clock. Day runs from 07:00 through 18:59. `#theme-toggle`
-  is a native button naming the destination mode. It switches body colors,
-  `theme-color`, and the existing scene palettes and sky objects without reload.
-  The choice is temporary and does not change the clock.
+- Follow the visitor's local clock on each minute tick, on return to the
+  visible tab, and on pageshow. Ease darkness from 1 to 0 at dawn (06:00 to
+  08:00) and 0 to 1 at dusk (18:00 to 20:00). Set `body.night` at darkness
+  of 0.5 or higher and `body.day` below it.
+- `#theme-toggle` is a native button naming the destination mode. Blend from
+  the current darkness to full day or night over 1.2 seconds, instantly with
+  reduced motion. The manual choice lasts for this visit and leaves the clock alone.
 - `#local-clock` is a non-live `time` element formatted in the visitor's locale
   with hours and minutes. Its datetime is an ISO timestamp. Update on minute
   boundaries and when the page becomes visible. A visually hidden plain-text
@@ -38,11 +40,12 @@ with a custom domain supplied by `CNAME`.
   Both controls work without 3D. Hide `.sky-controls` in the HTML until the
   clock and button are initialized, before importing three.js. Preserve the
   explicit `[hidden]` CSS rule so controls stay absent with JavaScript off.
-- Theme rebuilding reuses one renderer/canvas. Dispose old geometry/materials,
-  render lists, observers, timers, animation frames, and event listeners before
-  rebuilding. Preserve the viewing angle. Reuse Astra's model and surface code.
+- One darkness value drives the CSS sky, text, `theme-color`, paper palettes,
+  lighting, glow and stars. Keep the same renderer, canvas and world throughout
+  the blend, preserving rotation, selection and reactions. Reuse Astra's model
+  and surface code. Redraw on darkness changes even with reduced motion.
 - Add `.scene-ready` to the body only after a successful render. If the CDN or
-  WebGL is unavailable, leave the name, clock, theme button, and links visible on the plain sky
+  WebGL is unavailable, leave the name, clock, theme button, and links visible on the changing CSS sky
   background without loading text or visible error messages. The fallback
   also removes the scene's group role, label, and hint description.
 
@@ -53,7 +56,7 @@ with a custom domain supplied by `CNAME`.
   focus indicators strongly contrasted against both sky colors.
 - Model the island and its objects as folded matte paper with flat facets,
   thin edges, and subtle grain. Use shading to describe folds and omit drawn
-  triangle lines. Give the ink droplet and its white eyes smooth, rounded surfaces.
+  triangle lines. The ink droplet is an upright paper cutout with white oval eyes.
 - The island spins with mouse or touch dragging. A mailbox opens tbh.vc,
   a computer opens GitHub, and a briefcase opens LinkedIn. Hover or tap reveals
   the destination name. The dark ink blob has two white eyes and reacts to
