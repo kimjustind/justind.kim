@@ -13,7 +13,13 @@
 </head>
 <body>
   <main class="island-page">
-    <h1>Justin Kim</h1>
+    <div class="identity">
+      <h1>Justin Kim</h1>
+      <div class="sky-controls" hidden>
+        <p class="sky-clock"><span class="sr-only">Local time </span><time id="local-clock"></time></p>
+        <button id="theme-toggle" type="button">Switch to night</button>
+      </div>
+    </div>
     <div id="island-scene" role="group" aria-label="Interactive paper island" aria-describedby="island-hint">
       <p id="object-label" role="status" aria-live="polite" aria-atomic="true"></p>
       <p id="island-hint">Drag to spin. Poke around.</p>

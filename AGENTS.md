@@ -1,7 +1,7 @@
 # justind.kim
 
 Justin Kim's single-screen personal site: a playful floating origami island,
-the name Justin Kim, and three ordinary text links. Static GitHub Pages site
+the name Justin Kim, a local clock, a day/night button, and three text links. Static GitHub Pages site
 with a custom domain supplied by `CNAME`.
 
 ## Stack
@@ -26,11 +26,23 @@ with a custom domain supplied by `CNAME`.
   Measure this element and resize the renderer and camera when it changes.
 - `#object-label` provides object names and polite live announcements.
 - `#island-hint` provides a short gesture hint, visible only with `.scene-ready`.
-- JavaScript sets `day` or `night` on the body from the visitor's local clock,
-  once per load. Day runs from 07:00 through 18:59. At night it also sets the
-  `theme-color` meta to the night sky.
+- JavaScript initially sets `day` or `night` on the body from the visitor's
+  local clock. Day runs from 07:00 through 18:59. `#theme-toggle`
+  is a native button naming the destination mode. It switches body colors,
+  `theme-color`, and the existing scene palettes and sky objects without reload.
+  The choice is temporary and does not change the clock.
+- `#local-clock` is a non-live `time` element formatted in the visitor's locale
+  with hours and minutes. Its datetime is an ISO timestamp. Update on minute
+  boundaries and when the page becomes visible. A visually hidden plain-text
+  "Local time " prefix labels the value; do not put aria-label on the time.
+  Both controls work without 3D. Hide `.sky-controls` in the HTML until the
+  clock and button are initialized, before importing three.js. Preserve the
+  explicit `[hidden]` CSS rule so controls stay absent with JavaScript off.
+- Theme rebuilding reuses one renderer/canvas. Dispose old geometry/materials,
+  render lists, observers, timers, animation frames, and event listeners before
+  rebuilding. Preserve the viewing angle. Reuse Astra's model and surface code.
 - Add `.scene-ready` to the body only after a successful render. If the CDN or
-  WebGL is unavailable, leave the name and links visible on the plain sky
+  WebGL is unavailable, leave the name, clock, theme button, and links visible on the plain sky
   background without loading text or visible error messages. The fallback
   also removes the scene's group role, label, and hint description.
 
@@ -39,8 +51,9 @@ with a custom domain supplied by `CNAME`.
 - Day uses a pastel sky, grassy greens, sandy paper, and soft cloud whites.
   Night uses navy, blue-grey paper, and ice-blue highlights. Keep text and
   focus indicators strongly contrasted against both sky colors.
-- All scene objects look like folded matte paper: flat facets, sharp folds,
-  thin edges, visible creases, and subtle grain. Build these details in code.
+- Model the island and its objects as folded matte paper with flat facets,
+  thin edges, and subtle grain. Use shading to describe folds and omit drawn
+  triangle lines. Give the ink droplet and its white eyes smooth, rounded surfaces.
 - The island spins with mouse or touch dragging. A mailbox opens tbh.vc,
   a computer opens GitHub, and a briefcase opens LinkedIn. Hover or tap reveals
   the destination name. The dark ink blob has two white eyes and reacts to
