@@ -205,7 +205,6 @@
               float spread = length(vec2(dot(offset,vec2(.69,-.52)),dot(offset,vec2(.9,1.2))));
               float shade = .31*(1.-smoothstep(.0,1.,spread)) + .41*(1.-smoothstep(.0,.67,length(d)));
               gl_FragColor.rgb *= 1.-shade*exp(1.58*min(0.,foot.w));
-              if (foot.w>0.) gl_FragColor.rgb += dark*vec3(.10,.35,.55)*(1.-smoothstep(.1,1.04,length(d)));
             }
             #endif
             #ifdef STARS
@@ -611,7 +610,7 @@
       // Shade the actual turf triangles so shadows end at the cut edge.
       // Coordinates stay in island space as the visitor spins the scene.
       const feet = [...destinations.values()].map(({node,url}) =>
-        new T.Vector4(node.position.x,node.position.z,url ? .78 : .63,url ? 1 : 0));
+        new T.Vector4(node.position.x,node.position.z,url ? .78 : .63,0));
       for (const [x,z,size] of roots) feet.push(new T.Vector4(x,z,size*.68,0));
       const lawn = stock.clone();
       lawn.uniforms.dark = darkness;

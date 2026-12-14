@@ -41,7 +41,7 @@ with a custom domain supplied by `CNAME`.
   clock and button are initialized, before importing three.js. Preserve the
   explicit `[hidden]` CSS rule so controls stay absent with JavaScript off.
 - One darkness value drives the CSS sky, text, `theme-color`, paper palettes,
-  lighting, glow and stars. Keep the same renderer, canvas and world throughout
+  lighting and stars. Keep the same renderer, canvas and world throughout
   the blend, preserving rotation, selection and reactions. Reuse Astra's model
   and surface code. Redraw on darkness changes even with reduced motion.
 - Add `.scene-ready` to the body only after a successful render. If the CDN or
