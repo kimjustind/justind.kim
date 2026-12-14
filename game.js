@@ -456,54 +456,116 @@
         tri([-.292,.58,-.25],[.292,.58,-.25],[0,.401,-.287],leather);
       });
 
-      const blob = group(land,-.91,.003,1.23);
-      destinations.set(blob,{name:'',url:null,node:blob});
+      const ghost = group(land,-.91,.003,1.23);
+      destinations.set(ghost,{name:'',url:null,node:ghost});
 
-      // Mirror the ink contour and cut a constant margin along its normals.
-      // Short strips let the print, rim and backing curl together at the tip.
-      const friend = sheet(blob,tri => {
-        const profile = new T.Path();
-        profile.moveTo(0,0);
-        profile.bezierCurveTo(.3,0,.46,.083,.46,.37);
-        profile.bezierCurveTo(.46,.69,.21,.79,.11,.975);
-        profile.bezierCurveTo(.063,1.062,.041,1.134,0,1.134);
-        const margin = .04;
+      const tailWeights = [];
+      const friend = sheet(ghost,emit => {
         const rim = palette('#fff9e9','#e1f6ff');
         const edge = palette('#bd9f83','#7795be');
         const back = palette('#f3dfbb','#abc8e2');
-        const colors = [ink,rim,edge,back,edge,rim];
+
+        // Trace the inside of the curl, round the tip, then sweep up around the head.
+        const path = new T.Path().moveTo(-.292,.31)
+          .bezierCurveTo(-.222,.225,-.316,.145,-.433,.191)
+          .bezierCurveTo(-.473,.207,-.497,.237,-.519,.25)
+          .bezierCurveTo(-.547,.267,-.575,.243,-.563,.213)
+          .bezierCurveTo(-.523,.113,-.394,.04,-.235,.04)
+          .bezierCurveTo(-.089,.04,.089,.106,.212,.202);
+        const steps = 16;
+        const tailEnd = path.curves.length*steps;
+        path.bezierCurveTo(.338,.3,.44,.393,.44,.555)
+          .bezierCurveTo(.44,.795,.262,.978,.02,.978)
+          .bezierCurveTo(-.22,.978,-.405,.8,-.405,.561)
+          .bezierCurveTo(-.405,.46,-.365,.399,-.292,.31);
+        const outline = path.getPoints(steps).slice(0,-1);
+        const count = outline.length;
+        // Bisect the two unit tangents even where short tip segments meet long ones.
+        const tangents = outline.map((p,i) => outline[(i+1)%count].clone().sub(p).normalize());
+        const margin = outline.map((p,i) => {
+          const t = tangents[(i+count-1)%count].clone().add(tangents[i]);
+          return new T.Vector2(t.y,-t.x).setLength(.04).add(p);
+        });
+        const print = outline.map(p => [p.x,p.y,.015]);
+        const cut = margin.map(p => [p.x,p.y,.015]);
+        const backing = margin.map(p => [p.x,p.y,-.015]);
+
+        // Move the print, rim and backing together to preserve the margin at the tip.
+        const weights = new Map();
+        for (let i=1;i<tailEnd;i++) {
+          const weight = T.MathUtils.smoothstep(-outline[i].x,.295,.51);
+          for (const point of [print[i],cut[i],backing[i]]) weights.set(point,weight);
+        }
+        function tri(a,b,c,hue) {
+          tailWeights.push(weights.get(a) ?? 0,weights.get(b) ?? 0,weights.get(c) ?? 0);
+          emit(a,b,c,hue);
+        }
+
+        // Pair the two sides of the curl in strips, then fan out from the face.
+        function fill(a,b,c) {
+          tri(print[a],print[b],print[c],ink);
+          tri(backing[c],backing[b],backing[a],back);
+        }
+        for (let i=0,j=tailEnd;i<j;i++,j--) {
+          fill(i,i+1,j);
+          if (i+1 < j-1) fill(i+1,j-1,j);
+        }
+        print.push([.02,.55,.015]);
+        backing.push([.02,.55,-.015]);
+        fill(count,0,tailEnd);
+        for (let i=0;i<count;i++) {
+          const j = (i+1)%count;
+          if (i>=tailEnd) fill(count,i,j);
+          tri(print[i],cut[i],cut[j],rim);
+          tri(print[i],cut[j],print[j],rim);
+          tri(backing[i],backing[j],cut[j],edge);
+          tri(backing[i],cut[j],cut[i],edge);
+        }
+
+        // Tilt the hat around the middle of its brim, just above the ink.
+        const crown = palette('#543959','#655387');
+        const band = palette('#9fd8f2','#c4ecff');
+        const c = Math.cos(.4), s = Math.sin(.4);
+        const point = (x,y,z) => [.197+c*x+s*y,.908-s*x+c*y,.026+.01*z];
         let prev;
-        profile.getPoints(16).forEach(({x,y},i,points) => {
-          const a = points[i-1], b = points[i+1];
-          const offset = a && b ? new T.Vector2(b.y-a.y,a.x-b.x).setLength(margin)
-            : new T.Vector2(0,a ? margin : -margin);
-          const u=x+offset.x, v=y+margin+offset.y;
-          const row = [[-x,y+margin,.015],[x,y+margin,.015],[u,v,.015],
-            [u,v,-.015],[-u,v,-.015],[-u,v,.015]];
-          if (prev) colors.forEach((hue,j) => {
+        for (const [x,y,u,v,hue] of [
+          [0,0,0,-.03,crown],
+          [.22,0,.25,-.03,crown],
+          [.22,.055,.25,.085,crown],
+          [.125,.055,.155,.085,crown],
+          [.13,.12,.16,.12,band],
+          [.15,.28,.184,.31,crown],
+          [0,.28,0,.31,crown]
+        ]) {
+          const row = [point(-x,y,1),point(x,y,1),point(u,v,1),
+            point(u,v,-1),point(-u,v,-1),point(-u,v,1)];
+          if (prev) [hue,rim,edge,back,edge,rim].forEach((color,j) => {
             const k = (j+1)%row.length;
-            tri(prev[j],prev[k],row[k],hue);
-            tri(prev[j],row[k],row[j],hue);
+            tri(prev[j],prev[k],row[k],color);
+            tri(prev[j],row[k],row[j],color);
           });
           prev = row;
-        });
+        }
       });
-      const bend = new T.Vector2();
+      friend.geometry.setAttribute('tailWeight',new T.Float32BufferAttribute(tailWeights,1));
+      const bend = new T.Vector2(), sway = new T.Vector2();
       const eyes = new T.Vector3();
       friend.material = new T.ShaderMaterial({
-        uniforms:{dark:darkness,bend:{value:bend},eyes:{value:eyes}},
+        uniforms:{dark:darkness,bend:{value:bend},sway:{value:sway},eyes:{value:eyes}},
         vertexShader:`
-          uniform vec2 bend;
+          uniform vec2 bend, sway;
           uniform float dark;
+          attribute float tailWeight;
           attribute vec3 tint, nightTint;
           varying vec3 cheek, color;
           void main() {
             cheek = position;
             color = mix(tint,nightTint,dark);
             float y = position.y;
-            float t = max(0., y-.58);
+            float t = max(0., y-.72);
             vec3 p = position;
-            p.x += y*bend.x + t*t*bend.y;
+            p.x += y*bend.x + t*bend.y;
+            p.xy += tailWeight*sway;
             gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
           }`,
         fragmentShader:`
@@ -513,24 +575,26 @@
             vec2 cell = floor(cheek.xy*104.);
             float grain = fract(sin(dot(cell,vec2(17.1,61.7)))*4375.8);
             vec3 c = color*(.95+.06*(cheek.y-cheek.x)+.09*(grain-.5));
-            vec2 p = vec2(abs(cheek.x-eyes.y)-.157,cheek.y-.535-eyes.z);
+            vec2 p = vec2(abs(cheek.x-eyes.y)-.157,cheek.y-.555-eyes.z);
             float shut = 1.-smoothstep(.14,.83,eyes.x);
             p.y += shut*(3.4*p.x*p.x-.016);
             vec2 radii = vec2(.089+.009*shut,.019+.105*eyes.x);
             float edge = length(p/radii)-1.;
             float aa = max(.001,.55*fwidth(edge));
-            float whites = (1.-smoothstep(-aa,aa,edge))*step(0.,cheek.z);
+            float whites = (1.-smoothstep(-aa,aa,edge))*step(abs(cheek.z-.015),.001);
             gl_FragColor = vec4(mix(c,vec3(.91,.96,1.),whites),1.);
             #include <colorspace_fragment>
           }`
       });
-      // Match the vertex shader for ray tests, including the flexible tip.
+      // Match the local paper motion for ray tests. Hover moves the whole group.
       friend.getVertexPosition = function(i,p) {
         p.fromBufferAttribute(this.geometry.attributes.position,i);
-        p.x += p.y*bend.x + Math.max(0,p.y-.58)**2*bend.y;
+        const tail = this.geometry.attributes.tailWeight.getX(i);
+        p.x += p.y*bend.x + Math.max(0,p.y-.72)*bend.y + tail*sway.x;
+        p.y += tail*sway.y;
         return p;
       };
-      friend.geometry.boundingSphere = new T.Sphere(new T.Vector3(0,.6,0),1);
+      friend.geometry.boundingSphere = new T.Sphere(new T.Vector3(0,.65,0),1.1);
 
       function star(parent,x,y,z,r,hue,points=4) {
         const node = group(parent,x,y,z);
@@ -652,10 +716,10 @@
         label.style.top = ((1-projected.y)*50)+'%';
       }
 
-      const rest = blob.position.clone();
+      const rest = ghost.position.clone();
       const shadow = feet[destinations.size-1]; // The friend is the last destination.
       let queued, nextBlink = 2.6, paired = false;
-      // Seconds, height, lean, tip follow-through, eyelid opening, gaze X/Y.
+      // Seconds, height, lean, hat follow-through, eyelid opening, gaze X/Y.
       const neutral = [0,1,0,0,1,0,0];
       const settle = seconds => [seconds,1,0,0,1,0,0];
       const beats = [
@@ -694,8 +758,9 @@
         const breath = idle*Math.sin(elapsed*2.25);
         const stretch = height+.018*breath;
         const width = 1/Math.sqrt(stretch);
-        blob.scale.set(width,stretch,width);
-        bend.set(lean+.012*breath, .48+lag*3+.059*idle*Math.sin(elapsed*2.25-.8));
+        ghost.scale.set(width,stretch,width);
+        bend.set(lean+.012*breath, lag*1.35+.035*idle*Math.sin(elapsed*2.25-.8));
+        sway.set(.018*idle*Math.sin(elapsed*2.2),.035*idle*Math.cos(elapsed*2.2));
         const blink = elapsed-nextBlink;
         const lid = Math.min(1,Math.abs(blink-.07)/.07);
         eyes.set(open*(1-idle*(1-ease(lid))),look,raise+.006*breath);
@@ -704,30 +769,31 @@
           nextBlink += paired ? .27 : 3.1+Math.random()*2.8;
         }
 
-        blob.position.copy(rest);
+        ghost.position.copy(rest);
+        ghost.position.y += .14-.055*idle*Math.cos(elapsed*Math.PI/2);
         // Cancel island yaw while keeping the cutout upright under the pitched camera.
-        blob.rotation.y = -land.rotation.y;
+        ghost.rotation.y = -land.rotation.y;
         if (kind===0 && !media.matches) {
           const flight = T.MathUtils.clamp((t-.215)/.435,0,1);
           const arc = 4*flight*(1-flight);
-          blob.position.y += .66*arc;
-          blob.position.x += .08*arc;
+          ghost.position.y += .66*arc;
+          ghost.position.x += .08*arc;
         }
-        const lift = blob.position.y-rest.y;
-        shadow.x = blob.position.x;
-        shadow.z = .63*width+.22*lift;
+        const lift = ghost.position.y-rest.y;
+        shadow.x = ghost.position.x;
+        shadow.z = .63*width-.16*lift;
         shadow.w = -lift;
         if (kind===1 && !media.matches) {
-          if (t<.26) blob.rotation.y -= .69*ease(t/.26);
-          else if (t<.71) blob.rotation.y += -.69+(tau+.98)*ease((t-.26)/.45);
-          else blob.rotation.y += .29*Math.cos((t-.71)*20)*(1-ease((t-.71)/.41))**3;
+          if (t<.26) ghost.rotation.y -= .69*ease(t/.26);
+          else if (t<.71) ghost.rotation.y += -.69+(tau+.98)*ease((t-.26)/.45);
+          else ghost.rotation.y += .29*Math.cos((t-.71)*20)*(1-ease((t-.71)/.41))**3;
         }
         spark.visible = kind===2 && t>.445 && t<1.03;
         if (spark.visible) {
           const f = (t-.445)/.585;
-          spark.rotation.y = blob.rotation.y;
-          spark.position.set(.37+1.02*f,.51+.72*f-1.01*f*f,.58+.34*f)
-            .applyQuaternion(blob.quaternion).add(rest);
+          spark.rotation.y = ghost.rotation.y;
+          spark.position.set(.31+1.08*f,.43+.8*f-1.01*f*f,.31+.61*f)
+            .applyQuaternion(ghost.quaternion).add(ghost.position);
           spark.rotation.z = .31-2.75*f;
           spark.scale.setScalar(ease(Math.min(1,f/.17,(1-f)/.32)));
         }

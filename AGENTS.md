@@ -56,11 +56,12 @@ with a custom domain supplied by `CNAME`.
   focus indicators strongly contrasted against both sky colors.
 - Model the island and its objects as folded matte paper with flat facets,
   thin edges, and subtle grain. Use shading to describe folds and omit drawn
-  triangle lines. The ink droplet is an upright paper cutout with white oval eyes.
+  triangle lines. The friend is a round paper ghost in dark ink with white oval
+  eyes, a wispy tail curled to the left and a small top hat tilted to the right.
 - The island spins with mouse or touch dragging. A mailbox opens tbh.vc,
   a computer opens GitHub, and a briefcase opens LinkedIn. Hover or tap reveals
-  the destination name. The dark ink blob has two white eyes and reacts to
-  pokes with a hop, spin, or sneezed star.
+  the destination name. Poking the friend or its hat triggers a hop,
+  paper flip, or sneezed star.
 - Keep ordinary text links usable independently of the canvas. Each opens
   in a new tab with `rel="noopener noreferrer"`. Preserve a strong visible
   keyboard focus ring and comfortable touch targets.
