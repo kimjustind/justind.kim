@@ -61,7 +61,7 @@ with a custom domain supplied by `CNAME`.
 - The island spins with mouse or touch dragging. A mailbox opens tbh.vc,
   a computer opens GitHub, and a briefcase opens LinkedIn. Hover or tap reveals
   the destination name. Poking the friend or its hat triggers a hop,
-  paper flip, or sneezed star.
+  paper flip, or wink with a twinkling star.
 - Keep ordinary text links usable independently of the canvas. Each opens
   in a new tab with `rel="noopener noreferrer"`. Preserve a strong visible
   keyboard focus ring and comfortable touch targets.

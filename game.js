@@ -188,7 +188,7 @@
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
           }`,
         fragmentShader: `
-          uniform float dark;
+          uniform float starOpacity;
           varying vec3 color, paper;
           #ifdef FOOT_COUNT
             uniform vec4 feet[FOOT_COUNT];
@@ -208,7 +208,7 @@
             }
             #endif
             #ifdef STARS
-              gl_FragColor.a = dark;
+              gl_FragColor.a = starOpacity;
             #endif
             #include <colorspace_fragment>
           }`
@@ -549,7 +549,7 @@
       });
       friend.geometry.setAttribute('tailWeight',new T.Float32BufferAttribute(tailWeights,1));
       const bend = new T.Vector2(), sway = new T.Vector2();
-      const eyes = new T.Vector3();
+      const eyes = new T.Vector4(); // Left and right opening, then shared gaze X/Y.
       friend.material = new T.ShaderMaterial({
         uniforms:{dark:darkness,bend:{value:bend},sway:{value:sway},eyes:{value:eyes}},
         vertexShader:`
@@ -569,19 +569,23 @@
             gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.);
           }`,
         fragmentShader:`
-          uniform vec3 eyes;
+          uniform vec4 eyes;
           varying vec3 cheek, color;
+          float eye(vec2 p, float opening) {
+            float shut = 1.-smoothstep(.14,.83,opening);
+            p.y += shut*(3.4*p.x*p.x-.016);
+            vec2 radii = vec2(.089+.009*shut,.019+.105*opening);
+            float edge = length(p/radii)-1.;
+            float aa = max(.001,.55*fwidth(edge));
+            return 1.-smoothstep(-aa,aa,edge);
+          }
           void main() {
             vec2 cell = floor(cheek.xy*104.);
             float grain = fract(sin(dot(cell,vec2(17.1,61.7)))*4375.8);
             vec3 c = color*(.95+.06*(cheek.y-cheek.x)+.09*(grain-.5));
-            vec2 p = vec2(abs(cheek.x-eyes.y)-.157,cheek.y-.555-eyes.z);
-            float shut = 1.-smoothstep(.14,.83,eyes.x);
-            p.y += shut*(3.4*p.x*p.x-.016);
-            vec2 radii = vec2(.089+.009*shut,.019+.105*eyes.x);
-            float edge = length(p/radii)-1.;
-            float aa = max(.001,.55*fwidth(edge));
-            float whites = (1.-smoothstep(-aa,aa,edge))*step(abs(cheek.z-.015),.001);
+            vec2 p = vec2(cheek.x-eyes.z,cheek.y-.555-eyes.w);
+            vec2 offset = vec2(.157,0.);
+            float whites = max(eye(p+offset,eyes.x),eye(p-offset,eyes.y))*step(abs(cheek.z-.015),.001);
             gl_FragColor = vec4(mix(c,vec3(.91,.96,1.),whites),1.);
             #include <colorspace_fragment>
           }`
@@ -607,8 +611,20 @@
         });
         return node;
       }
+      function starPaper(opacity) {
+        const paper = stock.clone();
+        paper.uniforms.dark = darkness;
+        paper.uniforms.starOpacity = opacity;
+        paper.defines = { STARS: true };
+        paper.transparent = true;
+        return paper;
+      }
       const spark = star(land,0,0,0,.23,brass,5);
+      const twinkle = {value:1};
+      spark.children[0].material = starPaper(twinkle);
+      spark.children[0].material.side = T.FrontSide;
       spark.visible = false;
+
       // Face the paper backdrop toward the camera. Its coordinates are CSS
       // pixels, measured from the centre of the available scene.
       const sky = group(scene);
@@ -637,10 +653,7 @@
         const node=star(sky,0,0,1,r,palette('#e7f7ff'));
         glints.push({node,x,y});
       }
-      const starlight = stock.clone();
-      starlight.uniforms.dark = darkness;
-      starlight.defines = { STARS: true };
-      starlight.transparent = true;
+      const starlight = starPaper(darkness);
       sky.traverse(node => { if (node.isMesh) node.material = starlight; });
 
       function layoutSky(w,h) {
@@ -733,11 +746,10 @@
           [.41,1.09,.045,-.16,.06,0,0],[.56,1.12,0,-.07,.05,0,0],
           [.7,.87,.12,-.14,1.15,.04,.015],[.84,1.04,-.04,.12,1.09,0,0],
           [.97,.99,.013,-.04,1,0,0],settle(1.12)],
-        // Sneeze
-        [neutral,[.16,1.09,-.11,.06,1.13,.038,.04],[.31,.84,-.12,.14,.15,.025,-.01],
-          [.39,.78,-.1,.07,0,.016,-.025],[.47,.91,.169,-.12,0,.02,-.02],
-          [.59,1.08,-.12,.14,.38,.048,-.014],[.74,.97,.03,-.075,1.14,.059,-.023],
-          [.93,1,0,.025,1.06,.044,-.044],settle(1.16)]
+        // Wink toward the hat, holding the squint from .31 to .66.
+        [neutral,[.16,1.055,-.048,.035,1.08,-.012,.02],[.31,.91,.112,-.06,0,.014,-.014],
+          [.43,.935,.095,.078,0,.014,-.008],[.66,.945,.076,.02,0,.014,-.006],
+          [.8,1.035,-.03,.034,1.04,0,.008],[.96,.99,.012,-.028,1,0,0],settle(1.1)]
       ];
       const poseValues = neutral.slice();
       function pose() {
@@ -763,7 +775,9 @@
         sway.set(.018*idle*Math.sin(elapsed*2.2),.035*idle*Math.cos(elapsed*2.2));
         const blink = elapsed-nextBlink;
         const lid = Math.min(1,Math.abs(blink-.07)/.07);
-        eyes.set(open*(1-idle*(1-ease(lid))),look,raise+.006*breath);
+        const left = kind===2 ? Math.max(1,open) : open;
+        const blinkScale = 1-idle*(1-ease(lid));
+        eyes.set(left*blinkScale,open*blinkScale,look,raise+.006*breath);
         if (!media.matches && blink>.15) {
           paired = !paired && Math.random()<.23;
           nextBlink += paired ? .27 : 3.1+Math.random()*2.8;
@@ -788,14 +802,17 @@
           else if (t<.71) ghost.rotation.y += -.69+(tau+.98)*ease((t-.26)/.45);
           else ghost.rotation.y += .29*Math.cos((t-.71)*20)*(1-ease((t-.71)/.41))**3;
         }
-        spark.visible = kind===2 && t>.445 && t<1.03;
+        // Pop from the outer corner of the wink, then drift up past the brim.
+        spark.visible = kind===2 && t>.26 && t<.8;
         if (spark.visible) {
-          const f = (t-.445)/.585;
-          spark.rotation.y = ghost.rotation.y;
-          spark.position.set(.31+1.08*f,.43+.8*f-1.01*f*f,.31+.61*f)
+          const f = (t-.26)/.54;
+          const pop = .9*ease(Math.min(1,f/.21))-.14*T.MathUtils.smoothstep(f,.21,.39);
+          twinkle.value = 1-T.MathUtils.smoothstep(t,.6,.8);
+          spark.position.set(.36+.315*(1-(1-f)**5),.54+.29*f,.115)
             .applyQuaternion(ghost.quaternion).add(ghost.position);
-          spark.rotation.z = .31-2.75*f;
-          spark.scale.setScalar(ease(Math.min(1,f/.17,(1-f)/.32)));
+          spark.rotation.y = ghost.rotation.y;
+          spark.rotation.z = .55-3.3*f;
+          spark.scale.setScalar(pop*twinkle.value);
         }
       }
 
@@ -824,7 +841,7 @@
       function poke() {
         clearTimeout(resetTimer);
         const kind = Math.floor(Math.random()*3);
-        const next = {kind,age:media.matches ? [.16,.18,.64][kind] : 0};
+        const next = {kind,age:media.matches ? [.16,.18,.43][kind] : 0};
         // Coalesce rapid taps into one follow-up after the feet settle.
         if (reaction && !media.matches) queued = next;
         else reaction = next;
