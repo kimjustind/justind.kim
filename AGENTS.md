@@ -1,8 +1,7 @@
 # justind.kim
 
 Justin Kim's single-screen personal site: a playful floating origami island,
-the name Justin Kim, a local clock, a day/night button, and three text links. Static GitHub Pages site
-with a custom domain supplied by `CNAME`.
+the name Justin Kim, a local clock, a day/night button, and three text links.
 
 ## Stack
 
@@ -73,16 +72,15 @@ with a custom domain supplied by `CNAME`.
 - Keep copy minimal and avoid em dashes. Do not add biographical content,
   additional destinations, sound, or extra pages.
 
-## Change and publication policy
+## Change policy
 
 Keep changes within the authorized files. Do not add repository files or alter
 `README`, `CNAME`, `.gitattributes`, or `.gitignore` without explicit permission.
 Coordinate scene work through the agreed DOM contract.
 
-A push to `main` publishes the site. Publication requires explicit approval
-and Auditor Andy's review before any push. Do not commit, push, create a pull
-request, publish, change Git configuration, or delegate work unless the user
-explicitly authorizes it. Local checks do not require a build step.
+Do not commit, push, create a pull request, change Git configuration, or
+delegate work unless the user explicitly authorizes it. Local checks do not
+require a build step.
 
 - When `index.css` or `game.js` changes, bump its `?v=` value in `index.html`
-  to the new short commit hash or date. Cloudflare caches both files for 4 hours.
+  to the new short commit hash or date.

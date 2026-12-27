@@ -115,15 +115,17 @@
 
   try {
     const T = await import('https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js');
-    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
+    const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, stencil: true });
     if (!gl) throw new Error('WebGL2 unavailable');
-    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true });
+    renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true, stencil: true });
     stage.prepend(canvas);
     function buildWorld() {
       const scene = new T.Scene();
       const events = new AbortController();
       const listen = (target, name, handler) => target.addEventListener(name, handler, { signal: events.signal });
-      let selected, gesture, reaction, previous = 0, elapsed = 0;
+      let entered = 0, selected, gesture, reaction, previous = 0, elapsed = 0;
+      const spin = new T.Vector2();
+      const tiltLimit = T.MathUtils.degToRad(14);
       let resetTimer, observer;
       const camera = new T.OrthographicCamera(-5, 5, 4, -4, 0.1, 60);
       camera.position.set(0, 8.17, 17);
@@ -136,6 +138,14 @@
         return node;
       };
       const land = group(scene);
+
+      // XYZ applies local yaw before screen-relative tilt. Never accumulate roll.
+      function rotateLand(dx,dy) {
+        land.rotation.y += dx;
+        const tilt = land.rotation.x + dy;
+        land.rotation.x = T.MathUtils.clamp(tilt,-tiltLimit,tiltLimit);
+        if (tilt !== land.rotation.x) spin.y = 0;
+      }
       disposeWorld = () => {
         clearTimeout(resetTimer);
         observer?.disconnect();
@@ -147,6 +157,7 @@
         }
         const materials = new Set();
         scene.traverse(node => {
+          if (node.isInstancedMesh) node.dispose();
           node.geometry?.dispose();
           if (Array.isArray(node.material)) node.material.forEach(mat => materials.add(mat));
           else if (node.material) materials.add(node.material);
@@ -164,8 +175,6 @@
       const stone = palette('#ab8291', '#626681');
       const pine = palette('#438979', '#448994');
       const cream = palette('#fff0ce', '#cde8ee');
-      const coral = palette('#e26e58', '#67cee6');
-      const leather = palette('#c48748', '#93a6e5');
       const brass = palette('#ffcd70', '#d0f2ff');
       const ink = palette('#273043');
 
@@ -184,14 +193,26 @@
             vec3 light = mix(vec3(.34,.42,.61),vec3(1.09,1.04,.97),key);
             light *= 1. + 4.*dark*(1.-dark)*vec3(.09,.005,-.075);
             color = mix(tint,nightTint,dark) * light;
+            #ifdef FLAME
+              color = mix(tint,nightTint,dark) * (.86 + .34*key);
+            #endif
+            #ifdef LUMINOUS
+              color += dark*nightTint*.45;
+            #endif
             paper = position;
             gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
           }`,
         fragmentShader: `
           uniform float starOpacity;
+          #if defined(COTTAGE) || defined(FOOT_COUNT)
+            uniform float dark, doorLight;
+          #endif
           varying vec3 color, paper;
           #ifdef FOOT_COUNT
             uniform vec4 feet[FOOT_COUNT];
+            uniform mat4 toCottage;
+            uniform vec3 firePool;
+            uniform float firelight;
           #endif
           void main() {
             vec3 cell = floor(paper * 104.);
@@ -206,6 +227,24 @@
               float shade = .31*(1.-smoothstep(.0,1.,spread)) + .41*(1.-smoothstep(.0,.67,length(d)));
               gl_FragColor.rgb *= 1.-shade*exp(1.58*min(0.,foot.w));
             }
+            float glow = 1.-smoothstep(.21,1.41,distance(paper.xz,firePool.xy)/firePool.z);
+            gl_FragColor.rgb += vec3(1.,.39,.055)*glow*glow*firelight*(.23+.88*dark);
+            // Project the open doorway onto the actual island surface, including the rim.
+            vec3 local = (toCottage * vec4(paper,1.)).xyz;
+            float reach = max(0.,local.z-.43);
+            float spread = .21 + .34*reach;
+            float opening = smoothstep(-spread-.07,-spread+.07,local.x)
+                          * (1.-smoothstep(spread-.08,spread+.08,local.x));
+            float pool = opening * smoothstep(.4,.57,local.z) * (1.-smoothstep(.1,1.12,reach));
+            gl_FragColor.rgb += vec3(1.,.56,.14)*pool*doorLight*(.34+.71*dark);
+            #endif
+            #ifdef COTTAGE
+            vec3 wall = vec3(paper.xy,abs(paper.z));
+            float halo = 1.-smoothstep(.12,.42,distance(wall,vec3(0.,.975,.45)));
+            vec3 nearest = vec3(0.,clamp(paper.y,.08,.46),.46);
+            float spill = 1.-smoothstep(.18,.51,distance(paper,nearest));
+            float warmth = halo*halo*.78 + spill*spill*doorLight*.65;
+            gl_FragColor.rgb += vec3(1.,.52,.12)*warmth*(.29+.78*dark);
             #endif
             #ifdef STARS
               gl_FragColor.a = starOpacity;
@@ -259,7 +298,6 @@
       const slate = palette('#77677e','#394368');
       const shale = palette('#c18f80','#65698a');
       const bark = palette('#895337','#50476a');
-      const ice = palette('#f9e8b1','#9deaff');
       const roots = [[-1.09,-1.26,1.07,.24],[-.52,-1.61,.55,-.31],[1.42,-1.29,.77,.53]];
       let turfCount;
       const ground = sheet(land, tri => {
@@ -367,94 +405,266 @@
 
 
       const destinations = new Map();
-      function object(x,z,yaw,name,url,build) {
+      function object(x,z,yaw,name,url,height) {
         const node = group(land,x,.012,z);
         node.rotation.y = yaw;
-        sheet(node,build);
-        destinations.set(node,{name,url,node});
+        destinations.set(node,{name,url,node,height});
         return node;
       }
-      object(-2.16,.56,.32,'tbh.vc','https://tbh.vc',(tri,panel,rect) => {
-        rect(-.082,0,.164,.84,.08,.16,leather);
-        rect(-.14,0,.28,.09,.14,.28,bark);
-        rect(-.36,.62,.72,.09,.38,.77,bark);
-        const arch = [[-.43,.7],[.43,.7],[.43,1.09],[.36,1.26],[.2,1.38],
-          [0,1.42],[-.2,1.38],[-.36,1.26],[-.43,1.09]];
-        panel(arch,-.39,.34,[0,1.13,.35],coral);
-        const trim = palette('#a93e39','#32638e');
-        panel(arch.map(([x,y])=>[x*.88,1.05+(y-1.05)*.87]),.35,.37,[0,1,.38],trim);
-        rect(-.32,1.04,.64,.086,.403,.026,ink);
-        rect(-.33,1.125,.66,.035,.44,.07,coral);
-        // A letter folds out over the sill.
-        const a=[-.265,1.084,.412], b=[.255,1.084,.412];
-        const c=[.28,.82,.535], d=[-.24,.82,.535], v=[.01,.904,.52];
-        tri(d,c,v,sand); tri(d,v,a,cream); tri(v,c,b,cream); tri(a,v,b,ice);
-        rect(-.472,.96,.046,.68,.09,.078,brass);
-        rect(-.705,1.48,.255,.16,.09,.078,coral);
-        rect(-.5,.959,.065,.12,.12,.13,trim);
-        rect(-.21,.86,.42,.21,-.391,.012,cream);
-        tri([-.21,1.07,-.406],[.21,1.07,-.406],[0,.925,-.439],sand);
+
+      // Stamp the visible paper into the stencil, then print a narrow margin
+      // around its silhouette. Adjacent folds and moving pieces share one edge.
+      const printed = stock.clone();
+      printed.uniforms.dark = darkness;
+      printed.stencilWrite = true;
+      printed.stencilRef = 1;
+      printed.stencilZPass = T.ReplaceStencilOp;
+      const marginPaper = new T.ShaderMaterial({
+        side:T.DoubleSide, depthWrite:false, stencilWrite:true, stencilRef:1,
+        stencilFunc:T.NotEqualStencilFunc, uniforms:{dark:darkness},
+        vertexShader:`
+          void main() {
+            float a = float(gl_InstanceID)*0.52359878;
+            vec4 p = modelViewMatrix*vec4(position,1.);
+            p.xy += .039*vec2(cos(a),sin(a));
+            gl_Position = projectionMatrix*p;
+          }`,
+        fragmentShader:`
+          uniform float dark;
+          void main() {
+            gl_FragColor = vec4(mix(vec3(1.,.96,.85),vec3(.76,.93,1.),dark),1.);
+            #include <colorspace_fragment>
+          }`
       });
-      object(.43,-.49,-.24,'GitHub','https://github.com/kimjustind',(tri,panel,rect) => {
-        const casing = palette('#dcc49c','#829ab7');
-        const screen = palette('#203741','#152341');
-        const phosphor = palette('#bfea86','#83fcff');
-        const shell = [[-.56,.15],[.56,.15],[.56,1.19],[.45,1.3],[-.45,1.3],[-.56,1.19]];
-        panel(shell,-.28,.26,[0,.68,.265],cream,casing);
-        panel(shell.map(([x,y])=>[x*.82,.71+(y-.71)*.84]),-.61,-.27,[0,.65,-.25],casing);
-        // Raised bevel surrounds a recessed glass face.
-        rect(-.49,.45,.98,.76,.29,.023,casing);
-        rect(-.425,.51,.85,.64,.298,.014,screen);
-        for (const x of [-.49,.425]) rect(x,.49,.065,.68,.34,.059,cream);
-        for (const y of [.445,1.15]) rect(-.49,y,.98,.065,.34,.059,cream);
-        panel([[-.28,.954],[-.14,.83],[-.28,.697],[-.33,.74],[-.23,.83],[-.33,.91]],
-          .305,.31,[-.19,.83,.314],phosphor);
-        rect(-.065,.696,.22,.05,.314,.012,phosphor);
-        rect(.038,.284,.36,.047,.282,.018,ink);
-        rect(-.396,.28,.086,.061,.287,.02,phosphor);
-        for (let i=0;i<5;i++) {
-          const y=.42+i*.106;
-          for (const x of [-.561,.561]) {
-            const a=[x,y,-.211], b=[x,y,.09], c=[x,y+.049,.09], d=[x,y+.049,-.211];
-            tri(a,b,c,slate); tri(c,d,a,slate);
+      function cutout(parent,build,material=printed) {
+        const mesh = sheet(parent,build);
+        mesh.material = material;
+        mesh.renderOrder = 1;
+        const margin = new T.InstancedMesh(mesh.geometry,marginPaper,12);
+        margin.renderOrder = 2;
+        mesh.add(margin);
+        return mesh;
+      }
+
+      // Join horizontal polygon rings, tapering to a point at either end.
+      function fold(tri,x,y,z,rows,n,hue,phase=0) {
+        let last, lastWidth;
+        for (const [h,w,d=w,offset=0] of rows) {
+          const ring = Array.from({length:n},(_,i) => {
+            const a = phase+i*tau/n;
+            return [x+offset+w*Math.cos(a),y+h,z+d*Math.sin(a)];
+          });
+          if (last) ring.forEach((p,i) => {
+            const j=(i+1)%n;
+            if (lastWidth) tri(last[i],p,last[j],hue);
+            if (w) tri(p,ring[j],last[j],hue);
+          });
+          last=ring;
+          lastWidth=w;
+        }
+      }
+
+      const cottage = object(-2.24,.46,.32,'tbh.vc','https://tbh.vc',1.89);
+      cottage.scale.setScalar(.93);
+      const roof = palette('#eb503a','#ac5478');
+      const trim = palette('#993938','#653956');
+      const teal = palette('#238984','#43678b');
+      const windowLight = palette('#ffb442','#ffdc86');
+      const luminous = printed.clone();
+      luminous.uniforms.dark = darkness;
+      luminous.defines = { LUMINOUS:true };
+
+      const doorLight = {value:0};
+      const walls = printed.clone();
+      walls.defines = { COTTAGE:true };
+      walls.uniforms.dark = darkness;
+      walls.uniforms.doorLight = doorLight;
+      function circle(x,y,r) {
+        return Array.from({length:24},(_,i)=>[x+r*Math.cos(i*tau/24),y+r*Math.sin(i*tau/24)]);
+      }
+      function arch(x,y,r) {
+        const points = [[x-r,y],[x+r,y]];
+        for (let i=0;i<=14;i++) {
+          const a=i*Math.PI/14;
+          points.push([x+r*Math.cos(a),y+.4+r*Math.sin(a)]);
+        }
+        return points;
+      }
+      cutout(cottage,(_,panel,rect) => {
+        // Seat the walls on the plinth without coincident side faces.
+        panel([[-.52,.08],[.52,.08],[.52,.8],[0,1.41],[-.52,.8]],-.41,.41,[0,.63,.42],cream);
+        // Overlapping folded courses flare out a little at the eaves.
+        const courses = [[0,1.55],[.22,1.28],[.445,1.015],[.69,.78]];
+        const tile = palette('#fc6741','#c6617c');
+        for (const side of [-1,1]) {
+          for (let i=1;i<courses.length;i++) {
+            const [x,y]=courses[i-1], [u,v]=courses[i];
+            const slope = [[side*x,y-.135],[side*u,v-.112],[side*u,v],[side*x,y]];
+            panel(side<0 ? slope.reverse() : slope,-.52,.52,
+              [side*(x+u)/2,(y+v)/2-.06,.532],trim,i===2 ? tile : roof);
           }
-          rect(-.32+i*.135,.34,.058,.19,-.611,.012,slate);
+          panel(circle(0,.975,.193),side*.408,side*.439,[0,.975,side*.445],bark);
+          rect(-.016,.82,.032,.31,side*.477,side*.02,bark);
+          rect(-.155,.959,.31,.032,side*.484,side*.02,bark);
         }
-        // Little maker's mark on the back.
-        panel([[-.14,.825],[-.095,.73],[.095,.73],[.14,.825],[.11,.917],[0,1.066],[-.11,.917]],
-          -.63,-.613,[0,.85,-.612],ink);
-        for (const x of [-.065,.024]) rect(x,.817,.041,.067,-.632,.012,ice);
-        rect(-.49,0,.98,.16,.23,.67,casing);
+        panel([[-.087,1.467],[0,1.43],[.087,1.467],[.047,1.55],[0,1.575],[-.047,1.55]],
+          -.54,.54,[0,1.51,.545],trim,tile);
+        rect(-.44,.96,.211,.49,-.06,.215,trim);
+        rect(-.466,1.36,.263,.053,-.035,.27,bark);
+        rect(-.48,1.412,.29,.093,-.023,.294,roof);
+        rect(-.428,1.503,.183,.013,-.075,.19,ink);
+        rect(-.535,0,1.07,.08,.425,.85,bark);
+        rect(-.315,0,.63,.062,.625,.21,sand);
+        panel(arch(0,.055,.251),.416,.438,[0,.32,.441],bark);
+      },walls);
+      cutout(cottage,(_,panel) => {
+        panel(arch(0,.065,.202),.442,.451,[0,.38,.455],windowLight);
+        for (const side of [-1,1]) {
+          panel(circle(0,.975,.152),side*.445,side*.456,[0,.975,side*.46],windowLight);
+        }
+      },luminous);
+      const door = group(cottage,-.21,.065,.474);
+      cutout(door,(_,panel,rect) => {
+        panel(arch(.21,0,.21),-.014,.014,[.21,.35,.025],teal);
+        rect(.112,.355,.196,.047,.043,.024,brass);
+        rect(.138,.37,.144,.015,.048,.008,bark);
+        panel(circle(.334,.227,.039),.018,.059,[.334,.227,.079],brass);
       });
-      object(2.19,.52,-.34,'LinkedIn','https://www.linkedin.com/in/kimjustind/',(tri,panel,rect) => {
-        const flap = palette('#a65032','#456496');
-        const strap = palette('#773925','#313f67');
-        for (const x of [-.24,.16]) {
-          rect(x,.79,.08,.33,.055,.11,strap);
-          rect(x-.021,.843,.122,.079,.085,.17,brass);
+
+      const cluster = object(.49,-.73,-.14,'GitHub','https://github.com/kimjustind',1.59);
+      cluster.scale.setScalar(.72);
+      const caps = [];
+      for (const [x,z,size,lean] of [[0,-.18,1,-.1],[-.5,.36,.54,.16],[.55,.48,.59,-.18]]) {
+        const stem = group(cluster,x,0,z);
+        stem.scale.setScalar(size);
+        // Lean the stalk above a level foot. Leave room for each cap to bounce.
+        const stalk = [[0,0],[0,.21],[.25,.19],[.72,.115],[.95,0]]
+          .map(([h,r]) => [h,r,r,-h*Math.sin(lean)]);
+        cutout(stem,tri => fold(tri,0,0,0,stalk,8,cream));
+        const cap = group(stem,-.72*Math.sin(lean),.72,0);
+        cap.rotation.z = lean;
+        caps.push(cap);
+        cutout(cap,tri => {
+          const hue = palette(size===1 ? '#9853c4' : '#cf72b8','#45cde4');
+          fold(tri,0,0,0,[[-.04,0],[0,.57],[.12,.57],[.43,.36],[.55,.19],[.58,0]],10,hue);
+          // Small diamond spots sit on the sloped faces of the cap.
+          for (let i=0;i<10;i++) {
+            const a=(i+.5)*tau/10, c=Math.cos(a), s=Math.sin(a);
+            const h=i%2 ? .22 : .33, r=i%2 ? .055 : .082;
+            function point(u,v) {
+              const radius=(.57-(h+v-.12)*.21/.31)*Math.cos(tau/20)+.005;
+              return [radius*c-u*s,h+v,radius*s+u*c];
+            }
+            const l=point(-r,0), b=point(0,-r), t=point(0,r), right=point(r,0);
+            tri(l,t,right,cream); tri(l,right,b,cream);
+          }
+        },luminous);
+      }
+
+      const fire = object(2.12,.5,-.12,'LinkedIn','https://www.linkedin.com/in/kimjustind/',1.94);
+      fire.scale.setScalar(.688);
+      const firelight = {value:1};
+      const timber = palette('#754024','#5d3840');
+      const splitWood = palette('#a9602b','#9b5030');
+      const endGrain = palette('#99552c','#814334');
+      cutout(fire,tri => {
+        // Broad split faces and uneven ends keep the low stack readable in silhouette.
+        function log(x,z,angle,halfLength,width,base,height,tilt) {
+          const c=Math.cos(angle), s=Math.sin(angle);
+          const section=[[-.72,0],[.62,0],[1,.46],[.52,1],[-.63,.95],[-1,.39]];
+          function end(side) {
+            return section.map(([u,v])=>{
+              const along=side*halfLength+(v-.5)*.065+side*u*.042;
+              const across=u*width;
+              return [x+c*along-s*across,base+height*v+side*tilt,z+s*along+c*across];
+            });
+          }
+          const left=end(-1), right=end(1);
+          left.forEach((a,i)=>{
+            const j=(i+1)%left.length;
+            const hue=i===3 ? splitWood : timber;
+            tri(a,right[i],right[j],hue);
+            tri(a,right[j],left[j],hue);
+          });
+          for (let i=1;i<left.length-1;i++) {
+            tri(left[0],left[i],left[i+1],endGrain);
+            tri(right[0],right[i+1],right[i],endGrain);
+          }
         }
-        rect(-.247,1.056,.494,.106,.071,.142,leather);
-        panel([[-.59,.017],[.59,.017],[.55,.85],[-.55,.85]],-.218,.22,[0,.42,.244],leather,strap);
-        for (const s of [-1,1]) {
-          const a=[s*.589,.03,-.215], b=[s*.589,.03,.218], v=[s*.573,.62,0];
-          tri(a,b,v,flap);
-          tri(a,v,[s*.554,.84,-.218],leather);
-          tri(v,b,[s*.554,.84,.218],leather);
-          const x = s*.414;
-          rect(x-.046,.02,.092,.819,-.219,.034,strap);
-          rect(x-.046,.03,.092,.56,.261,.039,strap);
-          rect(x-.062,.39,.124,.104,.283,.03,brass);
-          rect(x-.042,.418,.084,.048,.292,.013,strap);
-        }
-        panel([[-.57,.86],[-.52,.563],[0,.352],[.52,.563],[.57,.86]],
-          .251,.286,[0,.64,.337],flap);
-        rect(-.57,.812,1.14,.055,.285,.542,flap);
-        rect(-.094,.278,.188,.208,.346,.081,strap);
-        rect(-.074,.332,.148,.128,.365,.027,brass);
-        rect(-.027,.366,.054,.048,.377,.014,strap);
-        rect(-.292,.26,.584,.32,-.221,.027,flap);
-        tri([-.292,.58,-.25],[.292,.58,-.25],[0,.401,-.287],leather);
+        log(-.24,.02,1.08,.59,.216,0,.265,0);
+        log(.25,.045,1.31,.53,.23,0,.245,0);
+        log(-.04,-.22,.17,.68,.18,.232,.205,.018);
+        log(.01,.19,-.24,.79,.20,.236,.222,-.014);
       });
+
+      const flamePaper = printed.clone();
+      flamePaper.uniforms.dark = darkness;
+      flamePaper.defines = { FLAME:true };
+      const vermilion = palette('#f44724','#ff5226');
+      const orange = palette('#ff8123','#ff9024');
+      const yellow = palette('#ffe05b','#ffeb85');
+      // Taper each folded tongue about its base so the flames stay on the logs.
+      const flames = [
+        [0,0,1.16,.34,-.15,vermilion],
+        [-.255,.035,.72,.19,-.10,orange],
+        [.245,-.015,.83,.195,.112,orange],
+        [0,.225,.74,.24,.1,orange],
+        [0,-.225,.71,.24,-.08,orange],
+        [.015,.34,.565,.18,-.085,yellow],
+        [-.015,-.34,.56,.18,.075,yellow]
+      ].map(([x,z,h,r,bend,hue]) => {
+        const tongue = group(fire,x,.33,z);
+        cutout(tongue,tri=>fold(tri,0,0,0,[
+          [0,0],[.2*h,r*.91,r*.78],[.4*h,r,r*.82],
+          [.66*h,r*.56,r*.52,-bend*.27],[h,0,0,bend]
+        ],7,hue,.28),flamePaper);
+        return tongue;
+      });
+      const embers = group(fire);
+      for (let i=0;i<6;i++) {
+        const fleck = sheet(embers,tri=>fold(tri,0,0,0,
+          [[-.083,0],[0,.049],[.083,0]],4,i%2 ? yellow : orange));
+        fleck.material = flamePaper;
+      }
+      // Hold only the folded flames at 3 fps. Sparks and reflected light
+      // follow the scene clock, including during the hover transition.
+      let stoke = 0;
+      function firePose(active,dt) {
+        const time = media.matches ? 0 : elapsed;
+        const target = active ? 1 : 0;
+        stoke = media.matches ? target : T.MathUtils.damp(stoke,target,8,dt);
+        const flicker = t => .056*Math.sin(6*t)+.032*Math.sin(10.7*t);
+        firelight.value = 1+stoke*.48+flicker(time);
+        const poseTime = Math.floor(time*3)/3;
+        const height = 1+.17*target+flicker(poseTime);
+        flames.forEach((tongue,i) => {
+          const phase = poseTime*(5.3+i*.51)+i*2.4;
+          tongue.scale.y = height+.068*Math.sin(phase);
+          tongue.rotation.z = .09*Math.sin(phase*.76)+.045*Math.sin(phase*1.6);
+        });
+        embers.children.forEach((fleck,i) => {
+          const t = (time*(.63+.046*i)+i*.37)%1;
+          const drift = .18*Math.sin(t*4+i*2.7)+.075*Math.sin(8*t+i);
+          fleck.position.set(drift+(i%2 ? -.28 : .28),1.04+t*(.9+.12*stoke),.11*Math.cos(i*3));
+          fleck.scale.setScalar(Math.sin(Math.PI*t)*(i<3 ? .94+.22*stoke : stoke));
+          fleck.rotation.z = .7*Math.sin(5*t+i);
+        });
+      }
+
+      let doorProgress = 0;
+      function woodlandPose(dt) {
+        const t = media.matches ? 0 : elapsed-entered;
+        const active = node => selected?.node===node;
+        const target = active(cottage) ? 1 : 0;
+        doorProgress = media.matches ? target : T.MathUtils.clamp(doorProgress+(target ? dt : -dt)/.38,0,1);
+        door.rotation.y = -1.58*ease(doorProgress);
+        doorLight.value = 1-Math.cos(door.rotation.y);
+        firePose(active(fire),dt);
+        caps.forEach((cap,i) => {
+          const bounce = Math.max(0,Math.min(1,(t-i*.11)/.41));
+          cap.position.y = .72+(active(cluster) ? media.matches ? .075 : .16*Math.sin(Math.PI*bounce) : 0);
+        });
+      }
 
       const ghost = group(land,-.91,.003,1.23);
       destinations.set(ghost,{name:'',url:null,node:ghost});
@@ -687,11 +897,16 @@
       // Shade the actual turf triangles so shadows end at the cut edge.
       // Coordinates stay in island space as the visitor spins the scene.
       const feet = [...destinations.values()].map(({node,url}) =>
-        new T.Vector4(node.position.x,node.position.z,url ? .78 : .63,0));
+        new T.Vector4(node.position.x,node.position.z,url ? .78*node.scale.x : .63,0));
       for (const [x,z,size] of roots) feet.push(new T.Vector4(x,z,size*.68,0));
       const lawn = stock.clone();
       lawn.uniforms.dark = darkness;
       lawn.uniforms.feet = {value:feet};
+      cottage.updateMatrix();
+      lawn.uniforms.toCottage = {value:cottage.matrix.clone().invert()};
+      lawn.uniforms.doorLight = doorLight;
+      lawn.uniforms.firePool = {value:new T.Vector3(fire.position.x,fire.position.z,fire.scale.x)};
+      lawn.uniforms.firelight = firelight;
       lawn.defines = { FOOT_COUNT: feet.length };
       ground.material = [stock,lawn];
       ground.geometry.addGroup(0,turfCount,1);
@@ -700,17 +915,22 @@
       const ray = new T.Raycaster();
       const mouse = new T.Vector2();
       const solids = [];
-      land.traverse(mesh => { if ((mesh === friend || mesh === ground || mesh.material === stock) && mesh.parent !== spark) solids.push(mesh); });
+      land.traverse(mesh => {
+        if (mesh.isMesh && mesh.material !== marginPaper && mesh.parent !== spark && mesh.parent !== embers) solids.push(mesh);
+      });
       function hit(e) {
         const box = canvas.getBoundingClientRect();
         mouse.set((e.clientX-box.left)/box.width*2-1,1-(e.clientY-box.top)/box.height*2);
         scene.updateMatrixWorld(true);
         ray.setFromCamera(mouse,camera);
         const first = ray.intersectObjects(solids,false)[0];
-        return first && destinations.get(first.object.parent);
+        for (let node=first?.object.parent;node;node=node.parent) {
+          if (destinations.has(node)) return destinations.get(node);
+        }
       }
       const projected = new T.Vector3();
       function select(target) {
+        if (target !== selected) { entered = elapsed; invalidate(); }
         selected = target;
         canvas.style.cursor = target ? 'pointer' : 'grab';
         if (label) {
@@ -721,7 +941,7 @@
       }
       function positionLabel() {
         if (!selected?.name || !label) return;
-        projected.set(0,selected.name === 'tbh.vc' ? 1.75 : 1.42,0);
+        projected.set(0,selected.height,0);
         selected.node.localToWorld(projected).project(camera);
         label.style.bottom = 'auto';
         label.style.transform = 'translate(-50%, -100%)';
@@ -785,7 +1005,7 @@
 
         ghost.position.copy(rest);
         ghost.position.y += .14-.055*idle*Math.cos(elapsed*Math.PI/2);
-        // Cancel island yaw while keeping the cutout upright under the pitched camera.
+        // Cancel the island's yaw while sharing its tilt.
         ghost.rotation.y = -land.rotation.y;
         if (kind===0 && !media.matches) {
           const flight = T.MathUtils.clamp((t-.215)/.435,0,1);
@@ -819,8 +1039,17 @@
       drawScene = now => {
         if (gl.isContextLost()) return;
         darkness.value = dark;
-        const dt = previous ? Math.min(.05,(now-previous)/1000) : 0;
+        const seconds = previous ? (now-previous)/1000 : 0;
+        const dt = Math.min(.05,seconds);
         previous = now;
+        if (spin.lengthSq()) {
+          // Integrate exponential friction so a flick travels equally far at any frame rate.
+          const decay = Math.exp(-4.5*seconds);
+          const travel = (1-decay)/4.5;
+          rotateLand(spin.x*travel,spin.y*travel);
+          spin.multiplyScalar(decay);
+          if (spin.lengthSq()<.02**2) spin.set(0,0);
+        }
         elapsed += dt;
         land.position.y = media.matches ? 0 : .063*Math.sin(elapsed*1.12);
         if (reaction && !media.matches) {
@@ -832,6 +1061,7 @@
         }
         sky.visible = dark > 0;
         if (sky.visible) skyPose(media.matches ? 0 : elapsed);
+        woodlandPose(dt);
         pose();
         positionLabel();
         renderer.render(scene,camera);
@@ -852,8 +1082,10 @@
       canvas.style.touchAction='none';
       listen(canvas,'pointerdown',e => {
         if (!e.isPrimary || e.button !== 0 || gesture) return;
+        spin.set(0,0);
         const target = hit(e);
-        gesture = {id:e.pointerId,x:e.clientX,y:e.clientY,yaw:land.rotation.y,target,
+        gesture = {id:e.pointerId,x:e.clientX,y:e.clientY,target,
+          lastTime:e.timeStamp,speed:new T.Vector2(),
           alreadySelected:selected === target,drag:false};
         canvas.setPointerCapture(e.pointerId);
         select(target);
@@ -870,17 +1102,33 @@
         if (gesture.drag) {
           select(null);
           canvas.style.cursor='grabbing';
-          land.rotation.y=gesture.yaw+dx*tau/Math.max(340,canvas.clientWidth*.78);
+          const scale = Math.PI/Math.min(canvas.clientWidth,canvas.clientHeight);
+          const tilt = dy*scale*.35;
+          rotateLand(dx*scale,tilt);
+          const ms = Math.max(1,e.timeStamp-gesture.lastTime);
+          const weight = 1-Math.exp(-ms/40);
+          gesture.speed.x += (dx*scale*1000/ms-gesture.speed.x)*weight;
+          gesture.speed.y += (tilt*1000/ms-gesture.speed.y)*weight;
+          gesture.x = e.clientX;
+          gesture.y = e.clientY;
+          gesture.lastTime = e.timeStamp;
           invalidate();
         }
       });
       listen(canvas,'pointerup',e => {
         if (e.pointerId !== gesture?.id) return;
-        const {drag,target,alreadySelected} = gesture;
+        const {drag,target,alreadySelected,speed,lastTime} = gesture;
         gesture=null;
+        if (drag) {
+          select(null);
+          // Holding still before release lets the visitor place the island precisely.
+          const freshness = Math.max(0,1-(e.timeStamp-lastTime)/100);
+          if (!media.matches) spin.copy(speed).clampLength(0,5).multiplyScalar(freshness);
+          return;
+        }
         const end=hit(e);
-        select(drag ? null : end);
-        if (drag || !end || end !== target) return;
+        select(end);
+        if (!end || end !== target) return;
         if (!end.url) poke();
         else if (e.pointerType === 'mouse' || alreadySelected) {
           window.open(end.url,'_blank','noopener,noreferrer');
@@ -911,6 +1159,7 @@
       observer = new ResizeObserver(resize);
       observer.observe(canvas);
       listen(media,'change',() => {
+        spin.set(0,0);
         clearTimeout(resetTimer);
         reaction=queued=undefined;
         invalidate();
@@ -918,6 +1167,7 @@
       listen(document,'visibilitychange',() => {
         previous=0;
         if (document.hidden) {
+          spin.set(0,0);
           gesture=null;
           select(null);
         }
