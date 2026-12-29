@@ -2,8 +2,9 @@
 (async () => {
   'use strict';
   const clock = document.querySelector('#local-clock');
-  const toggle = document.querySelector('#theme-toggle');
-  const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const bar = document.querySelector('.time-bar');
+  const nowButton = document.querySelector('#time-now');
+  const root = document.body;
   const themeColor = document.querySelector('meta[name="theme-color"]');
   const media = matchMedia('(prefers-reduced-motion: reduce)');
   const ease = t => t*t*(3-2*t);
@@ -12,89 +13,185 @@
     const channel = (day, night) => Math.round(day + (night-day)*i/256).toString(16);
     return '#' + channel(0xdc,0x10) + channel(0xee,0x1b) + channel(0xf2,0x30);
   });
-  let clockTimer, dark, manualTarget;
-  let blendFrom, blendElapsed, blendPrevious;
-  let drawScene, frame = 0;
+  const DAY = 1440, PER_PX = DAY/640;
+  const wrap = value => ((value % DAY) + DAY) % DAY;
+  const twoDigits = n => String(n).padStart(2,'0');
+  const darkness = {value:0};
+  const sunDir = {value:[0,.89,.57]};
+  let minutes, goal, roll, press, clockTimer;
+  let live = true, drawScene, frame = 0;
 
-  function setDark(value) {
-    if (value === dark) return;
-    dark = value;
-    const night = dark >= .5;
-    document.body.classList.toggle('night', night);
-    document.body.classList.toggle('day', !night);
-    document.body.style.setProperty('--dark', dark);
+  function setTime(value) {
+    if (minutes === value) return;
+    minutes = value;
+    // Only the display wraps. Motion can cross midnight in either direction.
+    const time = wrap(value), hours = time/60;
+    const dark = ease(Math.max(0,Math.min(1,(Math.abs(hours-13)-4)/4)));
+    const turn = Math.PI*(hours-6)/12, side = -Math.cos(turn);
+    darkness.value = dark;
+    sunDir.value[0] = .74*side;
+    root.classList.toggle('night', dark >= .5);
+    root.classList.toggle('day', dark < .5);
     const sky = skyColors[Math.round(256*dark)];
-    document.body.style.setProperty('--sky', sky);
-    if (themeColor) themeColor.content = sky;
-  }
-  function nameToggle(target) {
-    if (toggle) toggle.textContent = target >= .5 ? 'Switch to day' : 'Switch to night';
-  }
-  function tick() {
-    clearTimeout(clockTimer);
-    const now = new Date();
-    if (clock) {
-      clock.textContent = timeFormat.format(now);
-      clock.dateTime = now.toISOString();
+    root.style.setProperty('--dark', dark);
+    root.style.setProperty('--sky', sky);
+    root.style.setProperty('--t', time/DAY);
+    root.style.setProperty('--roll', (value/DAY).toFixed(5));
+    root.style.setProperty('--side', side.toFixed(4));
+    root.style.setProperty('--lift', Math.abs(Math.sin(turn)).toFixed(4));
+    root.style.setProperty('--evening', hours > 13 || hours < 1 ? 1 : 0);
+    if (themeColor && themeColor.content !== sky) themeColor.content = sky;
+
+    // A chosen wall time may not exist on today's date.
+    const minute = wrap(Math.floor(value));
+    const shown = twoDigits(Math.floor(minute/60)) + ':' + twoDigits(minute%60);
+    if (clock.textContent !== shown) {
+      clock.textContent = clock.dateTime = shown;
+      bar.setAttribute('aria-valuenow', minute);
+      bar.setAttribute('aria-valuetext', shown);
     }
-    if (manualTarget === undefined) {
-      // Dawn and dusk mirror each other around 13:00. Full day lasts from 08:00 to 18:00.
-      const hours = now.getHours() + now.getMinutes()/60;
-      const value = ease(Math.max(0, Math.min(1, (Math.abs(hours-13)-5)/2)));
-      if (dark !== value) {
-        setDark(value);
-        nameToggle(value);
-        if (drawScene) invalidate();
-      }
-    }
-    clockTimer = setTimeout(tick, 60000 - (Date.now() % 60000));
   }
 
-  // Keep the sky and the island on the same frame, even while three.js is loading.
   function invalidate() {
     if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
+  }
+  function moveTo(value, decay = 0) {
+    goal = value;
+    if (decay && !media.matches && goal !== minutes) {
+      roll = {decay, previous:roll?.previous ?? performance.now()};
+      invalidate();
+    } else {
+      roll = undefined;
+      if (minutes === goal) return;
+      setTime(goal);
+      if (drawScene) invalidate();
+    }
   }
   function draw(now) {
     frame = 0;
     if (document.hidden) return;
-    if (blendPrevious !== undefined) {
-      // A slow frame or a hidden tab shouldn't skip the whole twilight.
-      blendElapsed += Math.min(200, Math.max(0, now-blendPrevious));
-      blendPrevious = now;
-      if (media.matches || blendElapsed >= 1200) {
-        setDark(manualTarget);
-        blendPrevious = undefined;
-      } else {
-        setDark(blendFrom + (manualTarget-blendFrom)*ease(blendElapsed/1200));
-        invalidate();
-      }
+    if (roll) {
+      const dt = Math.min(.2,Math.max(0,now-roll.previous)/1000);
+      roll.previous = now;
+      let step = (goal-minutes)*(1-Math.exp(-dt/roll.decay));
+      if (live) step = Math.max(-900*dt,Math.min(900*dt,step));
+      const next = minutes+step;
+      setTime(Math.abs(goal-next) < .4 ? goal : next);
+      if (minutes === goal) roll = undefined;
+      else invalidate();
     }
     drawScene?.(now);
   }
-  toggle?.addEventListener('click', () => {
-    manualTarget = (manualTarget ?? dark) >= .5 ? 0 : 1;
-    nameToggle(manualTarget);
-    blendFrom = dark;
-    blendElapsed = 0;
-    blendPrevious = media.matches ? undefined : performance.now();
-    if (media.matches) setDark(manualTarget);
-    invalidate();
-  });
-  tick();
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
+
+  function syncClock(returning = false) {
+    clearTimeout(clockTimer);
+    if (!live || press) return;
+    const now = new Date();
+    const local = now.getHours()*60 + now.getMinutes() + now.getSeconds()/60;
+    // Pick the shortest path once. Refreshes stay near that destination.
+    const from = returning ? minutes : goal ?? local;
+    const nearest = local + DAY*Math.round((from-local)/DAY);
+    moveTo(nearest, returning || roll ? .3 : 0);
+    if (!document.hidden) clockTimer = setTimeout(syncClock,2000);
+  }
+  function choose(value, decay) {
+    if (live) {
+      live = false;
       clearTimeout(clockTimer);
-      cancelAnimationFrame(frame);
-      frame = 0;
-    } else {
-      tick();
-      invalidate();
+      nowButton.setAttribute('aria-pressed', false);
     }
+    moveTo(value,decay);
+  }
+  nowButton.addEventListener('click', () => {
+    if (press) return;
+    if (!live) {
+      live = true;
+      nowButton.setAttribute('aria-pressed', true);
+    }
+    syncClock(true);
   });
-  window.addEventListener('pagehide', () => clearTimeout(clockTimer));
-  window.addEventListener('pageshow', tick);
-  const controls = document.querySelector('.sky-controls');
-  if (controls) controls.hidden = false;
+  media.addEventListener('change', () => {
+    if (media.matches && roll) moveTo(goal);
+  });
+
+  bar.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button !== 0 || press) return;
+    bar.setPointerCapture(e.pointerId);
+    clearTimeout(clockTimer);
+    press = {id:e.pointerId, x:e.clientX, from:minutes, caught:!!roll,
+      drag:false, trail:[[e.timeStamp,e.clientX]]};
+    if (roll) choose(minutes);
+  });
+  bar.addEventListener('pointermove', e => {
+    if (e.pointerId !== press?.id) return;
+    const dx = e.clientX-press.x;
+    if (!press.drag && Math.abs(dx) < 4) return;
+    if (e.clientX === press.trail.at(-1)[1]) return;
+    press.drag = true;
+    press.trail = press.trail.filter(([t]) => e.timeStamp-t < 100);
+    press.trail.push([e.timeStamp,e.clientX]);
+    choose(press.from-dx*PER_PX);
+  });
+  bar.addEventListener('pointerup', e => {
+    if (e.pointerId !== press?.id) return;
+    const {drag,caught,trail,from,x:origin} = press;
+    press = undefined;
+    if (!drag) {
+      if (caught) return;
+      if (e.timeStamp-trail[0][0] > 500) return syncClock();
+      const box = bar.getBoundingClientRect();
+      choose(minutes+(e.clientX-box.left-box.width/2)*PER_PX,.22);
+      return;
+    }
+    moveTo(from-(e.clientX-origin)*PER_PX);
+    // A brief hold at the end of a fast drag should leave the strip in place.
+    if (media.matches || e.timeStamp-trail.at(-1)[0] > 50) return;
+    const recent = trail.filter(([t]) => e.timeStamp-t < 100);
+    if (recent.length < 2) return;
+    const [t,x] = recent[0];
+    const speed = (x-e.clientX)*PER_PX/Math.max(.016,(e.timeStamp-t)/1000);
+    choose(minutes+Math.max(-2*DAY,Math.min(2*DAY,speed*.45)),.45);
+  });
+  function cancelPress(e) {
+    if (e.pointerId !== press?.id) return;
+    press = undefined;
+    syncClock();
+  }
+  bar.addEventListener('pointercancel',cancelPress);
+  bar.addEventListener('lostpointercapture',cancelPress);
+  bar.addEventListener('wheel', e => {
+    if (e.ctrlKey || press) return;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? bar.clientWidth : 1;
+    const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!delta) return;
+    e.preventDefault();
+    choose((live ? minutes : goal)+delta*unit*PER_PX*.6,.08);
+  }, {passive:false});
+  const steps = {ArrowLeft:-15, ArrowDown:-15, ArrowRight:15, ArrowUp:15, PageDown:-60, PageUp:60};
+  bar.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || press || !Object.hasOwn(steps,e.key)) return;
+    e.preventDefault();
+    choose((live ? minutes : goal)+steps[e.key],.1);
+  });
+
+  function pause() {
+    clearTimeout(clockTimer);
+    cancelAnimationFrame(frame);
+    frame = 0;
+    press = undefined;
+  }
+  function resume() {
+    if (document.hidden) return;
+    if (roll) roll.previous = performance.now();
+    syncClock();
+    if (roll || drawScene) invalidate();
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? pause() : resume());
+  window.addEventListener('pagehide',pause);
+  window.addEventListener('pageshow',resume);
+  syncClock();
+  document.querySelector('.sky-controls').hidden = false;
+
   const stage = document.querySelector('#island-scene');
   if (!stage) return;
   const canvas = document.createElement('canvas');
@@ -168,7 +265,6 @@
       };
 
       const tau = Math.PI * 2;
-      const darkness = {value:dark};
       const palette = (day, night = day) => [new T.Color(day), new T.Color(night)];
       const grass = palette('#a7c878', '#547487');
       const sand = palette('#efd39e', '#c1bec0');
@@ -178,18 +274,18 @@
       const brass = palette('#ffcd70', '#d0f2ff');
       const ink = palette('#273043');
 
-      // Fixed upper-left key with cool fill. Local grain stays on the
-      // paper during rotation.
+      // Local grain stays on the paper as the light moves.
       const stock = new T.ShaderMaterial({
         side: T.DoubleSide,
-        uniforms: {dark:darkness},
+        uniforms: {dark:darkness, sunDir},
         vertexShader: `
           uniform float dark;
+          uniform vec3 sunDir;
           attribute vec3 tint, nightTint;
           varying vec3 color, paper;
           void main() {
             vec3 n = normalize(mat3(modelMatrix) * normal);
-            float key = 0.37 + 0.63 * dot(n, normalize(vec3(-.64,.89,.57)));
+            float key = 0.37 + 0.63 * dot(n, normalize(sunDir));
             vec3 light = mix(vec3(.34,.42,.61),vec3(1.09,1.04,.97),key);
             light *= 1. + 4.*dark*(1.-dark)*vec3(.09,.005,-.075);
             color = mix(tint,nightTint,dark) * light;
@@ -252,6 +348,14 @@
             #include <colorspace_fragment>
           }`
       });
+
+      // ShaderMaterial.clone copies uniforms, but the whole island shares one sky.
+      function clonePaper(source) {
+        const copy = source.clone();
+        copy.uniforms.dark = darkness;
+        copy.uniforms.sunDir = sunDir;
+        return copy;
+      }
 
       // Each independently moving piece gets one mesh, even when assembled from
       // several sheets. Front relief and the contrasting cut edge survive a full turn.
@@ -414,8 +518,7 @@
 
       // Stamp the visible paper into the stencil, then print a narrow margin
       // around its silhouette. Adjacent folds and moving pieces share one edge.
-      const printed = stock.clone();
-      printed.uniforms.dark = darkness;
+      const printed = clonePaper(stock);
       printed.stencilWrite = true;
       printed.stencilRef = 1;
       printed.stencilZPass = T.ReplaceStencilOp;
@@ -470,14 +573,12 @@
       const trim = palette('#993938','#653956');
       const teal = palette('#238984','#43678b');
       const windowLight = palette('#ffb442','#ffdc86');
-      const luminous = printed.clone();
-      luminous.uniforms.dark = darkness;
+      const luminous = clonePaper(printed);
       luminous.defines = { LUMINOUS:true };
 
       const doorLight = {value:0};
-      const walls = printed.clone();
+      const walls = clonePaper(printed);
       walls.defines = { COTTAGE:true };
-      walls.uniforms.dark = darkness;
       walls.uniforms.doorLight = doorLight;
       function circle(x,y,r) {
         return Array.from({length:24},(_,i)=>[x+r*Math.cos(i*tau/24),y+r*Math.sin(i*tau/24)]);
@@ -597,8 +698,7 @@
         log(.01,.19,-.24,.79,.20,.236,.222,-.014);
       });
 
-      const flamePaper = printed.clone();
-      flamePaper.uniforms.dark = darkness;
+      const flamePaper = clonePaper(printed);
       flamePaper.defines = { FLAME:true };
       const vermilion = palette('#f44724','#ff5226');
       const orange = palette('#ff8123','#ff9024');
@@ -822,8 +922,7 @@
         return node;
       }
       function starPaper(opacity) {
-        const paper = stock.clone();
-        paper.uniforms.dark = darkness;
+        const paper = clonePaper(stock);
         paper.uniforms.starOpacity = opacity;
         paper.defines = { STARS: true };
         paper.transparent = true;
@@ -899,8 +998,7 @@
       const feet = [...destinations.values()].map(({node,url}) =>
         new T.Vector4(node.position.x,node.position.z,url ? .78*node.scale.x : .63,0));
       for (const [x,z,size] of roots) feet.push(new T.Vector4(x,z,size*.68,0));
-      const lawn = stock.clone();
-      lawn.uniforms.dark = darkness;
+      const lawn = clonePaper(stock);
       lawn.uniforms.feet = {value:feet};
       cottage.updateMatrix();
       lawn.uniforms.toCottage = {value:cottage.matrix.clone().invert()};
@@ -1038,7 +1136,6 @@
 
       drawScene = now => {
         if (gl.isContextLost()) return;
-        darkness.value = dark;
         const seconds = previous ? (now-previous)/1000 : 0;
         const dt = Math.min(.05,seconds);
         previous = now;
@@ -1059,7 +1156,7 @@
             queued = undefined;
           }
         }
-        sky.visible = dark > 0;
+        sky.visible = darkness.value > 0;
         if (sky.visible) skyPose(media.matches ? 0 : elapsed);
         woodlandPose(dt);
         pose();

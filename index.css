@@ -12,15 +12,16 @@ html { min-width: 280px; }
 body {
   --dark: 0;
   --twilight: calc(4 * var(--dark) * (1 - var(--dark)));
-  /* Deepen the ink before it turns light, and shade the sky behind light text. */
-  --light-ink: clamp(0%, (var(--dark) - 0.38) * 1000%, 100%);
+  /* Balance the weakest contrast on each side and keep the fade brief. */
+  --ink-switch: 0.44432;
+  --light-ink: clamp(0%, 50% + (var(--dark) - var(--ink-switch)) * 100000000%, 100%);
   --day-ink: color-mix(in srgb, #263f4b, #08192e calc(100% * var(--twilight)));
   --ink: color-mix(in srgb, var(--day-ink), #e4f2ff var(--light-ink));
   --muted: color-mix(in srgb, #49636e, #b0c6db var(--light-ink));
   --soft-ink: color-mix(in srgb, var(--muted), var(--ink) calc(100% * var(--twilight)));
   --focus: color-mix(in srgb, #155d87, #a5deff var(--light-ink));
   --label: color-mix(in srgb, #f5faf8, #20324b var(--light-ink));
-  --halo: rgb(3 14 32 / calc(1 - abs(var(--dark) - 0.43) * 15));
+  --halo: rgb(3 14 32 / calc(1 - abs(var(--dark) - var(--ink-switch)) * 15));
   position: relative;
   isolation: isolate;
   margin: 0;
@@ -34,7 +35,7 @@ body.night { color-scheme: dark; }
 body.scene-ready {
   background-color: #dceef2;
   background-image:
-    radial-gradient(ellipse at 20% 33%, #fff4d684, transparent 30%),
+    radial-gradient(ellipse at calc(50% + 36% * var(--side)) calc(44% - 26% * var(--lift)), #fff4d6c0, transparent 32%),
     linear-gradient(#aed9f5, #d8eff6 43%, #fff1d9 74%, #f6eee4);
 }
 
@@ -51,13 +52,14 @@ body::after {
 body.scene-ready::before {
   opacity: var(--dark);
   background-image:
-    radial-gradient(ellipse at 80% 32%, #628bc64f, transparent 32%),
+    radial-gradient(ellipse at calc(50% + 36% * var(--side)) calc(44% - 20% * var(--lift)), #7da3dc66, transparent 32%),
     linear-gradient(#0c172f, #1c3054 42%, #2b365e 72%, #192742);
 }
 
 .island-page::before {
   opacity: var(--twilight);
-  background: radial-gradient(ellipse 90% 43% at 40% 67%, #ffcca48c, #ffbca638 53%, transparent);
+  --glow: color-mix(in srgb, #ffb4c4, #ff9d62 calc(100% * var(--evening)));
+  background: radial-gradient(ellipse 95% 50% at calc(50% + 30% * var(--side)) 64%, color-mix(in srgb, var(--glow) 72%, transparent), color-mix(in srgb, var(--glow) 30%, transparent) 53%, transparent);
 }
 
 body::after {
@@ -91,16 +93,17 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 1rem;
-  margin-top: 0.5rem;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 0.3rem;
   padding: 0 1rem;
   color: var(--soft-ink);
-  font-size: 0.875rem;
+  font-size: 1rem;
 }
 
 .sky-controls[hidden] { display: none; }
 
-.sky-clock { margin: 0; }
+.sky-clock { position: relative; margin: 0; }
 
 .sr-only {
   position: absolute;
@@ -114,19 +117,90 @@ h1 {
 
 #local-clock { font-variant-numeric: tabular-nums; }
 
-#theme-toggle {
+.time-bar {
+  position: relative;
+  width: min(27rem, calc(100vw - 2rem));
+  height: 48px;
+  margin-top: .5rem;
+  border-radius: 24px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  --thumb: 40px;
+}
+.time-bar:active { cursor: grabbing; }
+.time-bar:focus { outline: none; }
+.time-bar:focus-visible { outline: 3px solid var(--focus); outline-offset: 0; }
+.time-track {
+  position: absolute;
+  inset: 11px 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+}
+.time-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: solid color-mix(in srgb, #ffffff, #b9d2f0 calc(100% * var(--dark)));
+  border-width: 2px 0;
+}
+/* Three identical days keep both ends covered when the strip wraps. */
+.time-strip {
+  position: absolute;
+  inset: 0 auto 0 calc(50% - 640px);
+  width: 1920px;
+  transform: translate3d(calc(var(--t) * -640px), 0, 0);
+  will-change: transform;
+  background:
+    radial-gradient(circle at 1.5% 34%, #fff 0 1.100px, transparent 1.700px),
+    radial-gradient(circle at 5% 68%, #cfe4ff 0 .8px, transparent 1.4px),
+    radial-gradient(circle at 9% 30%, #fff 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 13% 62%, #cfe4ff 0 .7px, transparent 1.4px),
+    radial-gradient(circle at 16.5% 36%, #fff 0 .8px, transparent 1.4px),
+    radial-gradient(circle at 90% 36%, #cfe4ff 0 .7px, transparent 1.4px),
+    radial-gradient(circle at 93.5% 66%, #fff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 97.5% 60%, #cfe4ff 0 .8px, transparent 1.4px),
+    url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%22640%22%20height%3D%2226%22%3E%3Cg%20transform%3D%22translate%28262%2011%29%20scale%280.8%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M0%208L4%203L9%204L13%200L19%203L24%208Z%22/%3E%3Cpath%20fill%3D%22%23e6eff5%22%20d%3D%22M9%204L13%200L14%208Z%20M19%203L24%208L17%208Z%22/%3E%3C/g%3E%3Cg%20transform%3D%22translate%28306%206%29%20scale%280.6%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M0%208L4%203L9%204L13%200L19%203L24%208Z%22/%3E%3Cpath%20fill%3D%22%23e6eff5%22%20d%3D%22M9%204L13%200L14%208Z%20M19%203L24%208L17%208Z%22/%3E%3C/g%3E%3Cg%20transform%3D%22translate%28352%2012%29%20scale%280.7%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M0%208L4%203L9%204L13%200L19%203L24%208Z%22/%3E%3Cpath%20fill%3D%22%23e6eff5%22%20d%3D%22M9%204L13%200L14%208Z%20M19%203L24%208L17%208Z%22/%3E%3C/g%3E%3Cg%20transform%3D%22translate%28402%206%29%20scale%280.75%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M0%208L4%203L9%204L13%200L19%203L24%208Z%22/%3E%3Cpath%20fill%3D%22%23e6eff5%22%20d%3D%22M9%204L13%200L14%208Z%20M19%203L24%208L17%208Z%22/%3E%3C/g%3E%3Cg%20transform%3D%22translate%28442%2013%29%20scale%280.55%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M0%208L4%203L9%204L13%200L19%203L24%208Z%22/%3E%3Cpath%20fill%3D%22%23e6eff5%22%20d%3D%22M9%204L13%200L14%208Z%20M19%203L24%208L17%208Z%22/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(90deg in oklab, #1b2947, #34436c 13%, #857fa6 24%, #dfbfc4 33%, #d9dfe2 42%, #b9dbee 54%, #dbe1de 65%, #e9c8ab 74%, #a98ba3 83%, #46517d 92%, #1b2947);
+  background-size: 640px 100%;
+}
+.time-thumb {
+  position: absolute;
+  top: 4px;
+  left: calc(50% - var(--thumb) / 2);
+  width: var(--thumb);
+  height: var(--thumb);
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2.5px rgb(8 25 46 / .42));
+}
+.time-thumb svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.time-thumb .sun { opacity: clamp(0, (.62 - var(--dark)) * 5, 1); transform: rotate(calc(var(--roll) * -720deg)); }
+.time-thumb .moon { opacity: clamp(0, (var(--dark) - .38) * 5, 1); }
+#time-now {
   min-height: 44px;
-  padding: 0.5rem 0.8rem;
+  margin-top: .5rem;
+  padding: 0.5rem 1.2rem;
   border: 1px solid currentColor;
   border-radius: 2rem;
   background: transparent;
   color: var(--ink);
   text-shadow: inherit;
   font: inherit;
+  font-size: .875rem;
   cursor: pointer;
 }
-
-#theme-toggle:hover { background: var(--label); }
+#time-now:hover { background: var(--label); }
+/* Switch both colours together so the fill never fades through the text colour. */
+#time-now[aria-pressed="true"] {
+  --fill: var(--day-ink);
+  border-color: var(--fill);
+  background: var(--fill);
+  color: #eef7fa;
+  text-shadow: none;
+}
+.night #time-now[aria-pressed="true"] { --fill: var(--ink); color: #101b30; }
 
 #island-scene {
   position: relative;

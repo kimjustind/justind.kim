@@ -7,17 +7,63 @@
   <meta name="theme-color" content="#dceef2" />
   <title>Justin Kim</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2325324a'/%3E%3Cpath d='M32 11C35 18 49 22 49 36C49 46 42 53 32 53C22 53 15 46 15 36C15 22 29 18 32 11Z' fill='%230a0d14'/%3E%3Cellipse cx='25.5' cy='36' rx='4.5' ry='6.5' fill='%23e8f1ff'/%3E%3Cellipse cx='38.5' cy='36' rx='4.5' ry='6.5' fill='%23e8f1ff'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="index.css?v=sky1" />
+  <link rel="stylesheet" href="index.css?v=20261229-2" />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&display=swap" rel="stylesheet" />
-  <script type="module" src="game.js?v=20261227-13"></script>
+  <script type="module" src="game.js?v=20261229-2"></script>
 </head>
 <body>
   <main class="island-page">
     <div class="identity">
       <h1>Justin Kim</h1>
       <div class="sky-controls" hidden>
-        <p class="sky-clock"><span class="sr-only">Local time </span><time id="local-clock"></time></p>
-        <button id="theme-toggle" type="button">Switch to night</button>
+        <p class="sky-clock"><span class="sr-only">Time on the island </span><time id="local-clock"></time></p>
+        <div class="time-bar" role="slider" tabindex="0" aria-label="Time of day" aria-valuemin="0" aria-valuemax="1439">
+          <div class="time-track"><div class="time-strip"></div></div>
+          <div class="time-thumb" aria-hidden="true">
+            <svg class="sun" viewBox="0 0 40 40">
+              <path fill="#ffc44d" d="M20 20L20.0 1.0L25.1 7.8Z"/>
+              <path fill="#f7a531" d="M20 20L25.1 7.8L33.4 6.6Z"/>
+              <path fill="#ffc44d" d="M20 20L33.4 6.6L32.2 14.9Z"/>
+              <path fill="#f7a531" d="M20 20L32.2 14.9L39.0 20.0Z"/>
+              <path fill="#ffc44d" d="M20 20L39.0 20.0L32.2 25.1Z"/>
+              <path fill="#f7a531" d="M20 20L32.2 25.1L33.4 33.4Z"/>
+              <path fill="#ffc44d" d="M20 20L33.4 33.4L25.1 32.2Z"/>
+              <path fill="#f7a531" d="M20 20L25.1 32.2L20.0 39.0Z"/>
+              <path fill="#ffc44d" d="M20 20L20.0 39.0L14.9 32.2Z"/>
+              <path fill="#f7a531" d="M20 20L14.9 32.2L6.6 33.4Z"/>
+              <path fill="#ffc44d" d="M20 20L6.6 33.4L7.8 25.1Z"/>
+              <path fill="#f7a531" d="M20 20L7.8 25.1L1.0 20.0Z"/>
+              <path fill="#ffc44d" d="M20 20L1.0 20.0L7.8 14.9Z"/>
+              <path fill="#f7a531" d="M20 20L7.8 14.9L6.6 6.6Z"/>
+              <path fill="#ffc44d" d="M20 20L6.6 6.6L14.9 7.8Z"/>
+              <path fill="#f7a531" d="M20 20L14.9 7.8L20.0 1.0Z"/>
+              <path fill="#fff0b8" d="M20 20L20.0 9.5L27.4 12.6Z"/>
+              <path fill="#ffe38f" d="M20 20L27.4 12.6L30.5 20.0Z"/>
+              <path fill="#ffd76e" d="M20 20L30.5 20.0L27.4 27.4Z"/>
+              <path fill="#ffcf5c" d="M20 20L27.4 27.4L20.0 30.5Z"/>
+              <path fill="#ffcf5c" d="M20 20L20.0 30.5L12.6 27.4Z"/>
+              <path fill="#ffd76e" d="M20 20L12.6 27.4L9.5 20.0Z"/>
+              <path fill="#ffe38f" d="M20 20L9.5 20.0L12.6 12.6Z"/>
+              <path fill="#fff0b8" d="M20 20L12.6 12.6L20.0 9.5Z"/>
+            </svg>
+            <svg class="moon" viewBox="0 0 40 40">
+              <path fill="#d6e7fb" stroke="#d6e7fb" stroke-width=".3" d="M20 20L20.0 3.0L30.0 6.2Z"/>
+              <path fill="#c3d9f4" stroke="#c3d9f4" stroke-width=".3" d="M20 20L30.0 6.2L36.2 14.7Z"/>
+              <path fill="#b2cbed" stroke="#b2cbed" stroke-width=".3" d="M20 20L36.2 14.7L36.2 25.3Z"/>
+              <path fill="#a9c3e8" stroke="#a9c3e8" stroke-width=".3" d="M20 20L36.2 25.3L30.0 33.8Z"/>
+              <path fill="#b2cbed" stroke="#b2cbed" stroke-width=".3" d="M20 20L30.0 33.8L20.0 37.0Z"/>
+              <path fill="#cadef6" stroke="#cadef6" stroke-width=".3" d="M20 20L20.0 37.0L10.0 33.8Z"/>
+              <path fill="#dcebfc" stroke="#dcebfc" stroke-width=".3" d="M20 20L10.0 33.8L3.8 25.3Z"/>
+              <path fill="#eaf4ff" stroke="#eaf4ff" stroke-width=".3" d="M20 20L3.8 25.3L3.8 14.7Z"/>
+              <path fill="#f4f9ff" stroke="#f4f9ff" stroke-width=".3" d="M20 20L3.8 14.7L10.0 6.2Z"/>
+              <path fill="#e6f1fe" stroke="#e6f1fe" stroke-width=".3" d="M20 20L10.0 6.2L20.0 3.0Z"/>
+              <path fill="#93b0db" d="M25 11l4 2 1 4-4 1.500-3.500-3z"/>
+              <path fill="#9db9e0" d="M12 21l3.500-1 2.500 3-2 3.500-4-1z"/>
+              <path fill="#93b0db" d="M24 26l3-.5 1 2.500-2.500 2z"/>
+            </svg>
+          </div>
+        </div>
+        <button id="time-now" type="button" aria-pressed="true">Now</button>
       </div>
     </div>
     <div id="island-scene" role="group" aria-label="Interactive paper island" aria-describedby="island-hint">
