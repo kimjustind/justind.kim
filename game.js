@@ -15,7 +15,10 @@
   });
   const DAY = 1440, PER_PX = DAY/640;
   const wrap = value => ((value % DAY) + DAY) % DAY;
+  // A chosen wall time may not exist on today's date.
+  const minuteOfDay = value => wrap(Math.floor(value));
   const twoDigits = n => String(n).padStart(2,'0');
+  const formatTime = minute => twoDigits(Math.floor(minute/60)) + ':' + twoDigits(minute%60);
   const darkness = {value:0};
   const sunDir = {value:[0,.89,.57]};
   let minutes, goal, roll, press, clockTimer;
@@ -42,14 +45,8 @@
     root.style.setProperty('--evening', hours > 13 || hours < 1 ? 1 : 0);
     if (themeColor && themeColor.content !== sky) themeColor.content = sky;
 
-    // A chosen wall time may not exist on today's date.
-    const minute = wrap(Math.floor(value));
-    const shown = twoDigits(Math.floor(minute/60)) + ':' + twoDigits(minute%60);
-    if (clock.textContent !== shown) {
-      clock.textContent = clock.dateTime = shown;
-      bar.setAttribute('aria-valuenow', minute);
-      bar.setAttribute('aria-valuetext', shown);
-    }
+    const shown = formatTime(minuteOfDay(value));
+    if (clock.textContent !== shown) clock.textContent = clock.dateTime = shown;
   }
 
   function invalidate() {
@@ -57,6 +54,11 @@
   }
   function moveTo(value, decay = 0) {
     goal = value;
+    const minute = minuteOfDay(goal);
+    if (bar.getAttribute('aria-valuenow') !== String(minute)) {
+      bar.setAttribute('aria-valuenow', minute);
+      bar.setAttribute('aria-valuetext', formatTime(minute));
+    }
     if (decay && !media.matches && goal !== minutes) {
       roll = {decay, previous:roll?.previous ?? performance.now()};
       invalidate();
@@ -115,17 +117,18 @@
   });
 
   bar.addEventListener('pointerdown', e => {
-    if (!e.isPrimary || e.button !== 0 || press) return;
+    if (!e.isPrimary || e.button !== 0 || press || (e.pointerType === 'mouse' && e.ctrlKey)) return;
     bar.setPointerCapture(e.pointerId);
     clearTimeout(clockTimer);
-    press = {id:e.pointerId, x:e.clientX, from:minutes, caught:!!roll,
+    press = {id:e.pointerId, x:e.clientX, y:e.clientY, from:minutes, caught:!!roll,
       drag:false, trail:[[e.timeStamp,e.clientX]]};
     if (roll) choose(minutes);
   });
   bar.addEventListener('pointermove', e => {
     if (e.pointerId !== press?.id) return;
-    const dx = e.clientX-press.x;
-    if (!press.drag && Math.abs(dx) < 4) return;
+    if (e.pointerType === 'mouse' && e.buttons === 0) return cancelPress(e);
+    const dx = e.clientX-press.x, dy = e.clientY-press.y;
+    if (!press.drag && (Math.abs(dx) < 4 || Math.abs(dy) > Math.abs(dx))) return;
     if (e.clientX === press.trail.at(-1)[1]) return;
     press.drag = true;
     press.trail = press.trail.filter(([t]) => e.timeStamp-t < 100);
@@ -134,11 +137,11 @@
   });
   bar.addEventListener('pointerup', e => {
     if (e.pointerId !== press?.id) return;
-    const {drag,caught,trail,from,x:origin} = press;
+    const {drag,caught,trail,from,x:origin,y} = press;
     press = undefined;
     if (!drag) {
       if (caught) return;
-      if (e.timeStamp-trail[0][0] > 500) return syncClock();
+      if (e.timeStamp-trail[0][0] > 500 || Math.abs(e.clientY-y) > 10) return syncClock();
       const box = bar.getBoundingClientRect();
       choose(minutes+(e.clientX-box.left-box.width/2)*PER_PX,.22);
       return;
@@ -155,6 +158,7 @@
   function cancelPress(e) {
     if (e.pointerId !== press?.id) return;
     press = undefined;
+    if (bar.hasPointerCapture(e.pointerId)) bar.releasePointerCapture(e.pointerId);
     syncClock();
   }
   bar.addEventListener('pointercancel',cancelPress);

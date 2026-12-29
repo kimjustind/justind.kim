@@ -39,10 +39,11 @@ button, and three text links.
 - `#local-clock` is a non-live `time` element above the bar with a visually
   hidden "Time on the island " prefix. Floor minutes and format HH:MM with
   two digits in 24-hour time using arithmetic, independent of language and
-  daylight saving changes. Use the same value for datetime and the slider's
-  aria-valuetext. Do not put aria-label on the time.
-- `.time-bar` is a focusable slider labelled "Time of day". Its aria-valuenow
-  is the displayed minute of the day (0 to 1439). Keep its visible focus ring
+  daylight saving changes. Match datetime to the displayed time. Do not put
+  aria-label on the time.
+- `.time-bar` is a focusable slider labelled "Time of day". Write aria-valuenow
+  (0 to 1439) and aria-valuetext (HH:MM) once per change of destination minute.
+  Both match the clock at rest. Keep the slider's visible focus ring
   clear of the clock and Now.
 - `#time-now` is an always-visible native pill button centred below the bar.
   Fill it and set aria-pressed to true while live. Outline it otherwise.
